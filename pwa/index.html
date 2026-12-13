@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kitchen Batch Log</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1d5c4a">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{
+  --bg:#f4f1ea; --card:#fffdf8; --ink:#1c2421; --muted:#66706b; --line:#d9d4c7;
+  --accent:#1d5c4a; --accent-ink:#ffffff; --changed:#b45309; --changed-bg:#fdf1dc;
+  --new:#1d4f91; --new-bg:#e3edfa; --gone:#9b2c2c; --gone-bg:#fbe6e6; --warn-bg:#fff4cf;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#131917; --card:#1c2422; --ink:#e9ede9; --muted:#9aa6a0; --line:#2f3a36;
+    --accent:#4fb596; --accent-ink:#08201a; --changed:#f0b25a; --changed-bg:#3a2c12;
+    --new:#8ab8f2; --new-bg:#15273f; --gone:#f09a9a; --gone-bg:#3b1a1a; --warn-bg:#3a3212;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{padding-bottom:env(safe-area-inset-bottom)}
+#app{max-width:640px;margin:0 auto;padding:0 12px 120px}
+header.bar{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;gap:8px;padding:12px 0 10px;border-bottom:1px solid var(--line);margin-bottom:12px}
+header.bar h1{font-size:20px;margin:0;flex:1;line-height:1.2;overflow-wrap:anywhere}
+button{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:10px;padding:10px 14px;min-height:44px;cursor:pointer}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.ghost{background:transparent}
+button.small{min-height:36px;padding:6px 10px;font-size:14px}
+button:disabled{opacity:.5}
+input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px;width:100%}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}
+.dish{display:flex;align-items:center;gap:10px;width:100%;text-align:left;margin-bottom:8px;border-radius:14px;padding:12px 14px}
+.dish .nm{font-weight:600;font-size:17px;flex:1;overflow-wrap:anywhere}
+.dish .meta{font-size:13px;color:var(--muted);text-align:right;white-space:nowrap}
+.tag{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:2px 8px}
+.tag.draft,.tag.changed{background:var(--changed-bg);color:var(--changed)}
+.tag.new,.tag.first{background:var(--new-bg);color:var(--new)}
+.tag.omitted{background:var(--gone-bg);color:var(--gone)}
+.tag.same{color:var(--muted);border:1px solid var(--line)}
+.banner{background:var(--warn-bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:14px;display:flex;gap:8px;align-items:center}
+.banner span{flex:1}
+.err{color:var(--gone);font-size:14px;margin:8px 0}
+.muted{color:var(--muted);font-size:14px}
+.row{display:grid;grid-template-columns:1fr 104px 76px 40px;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.row .nm{font-weight:600;overflow-wrap:anywhere}
+.row .sub{font-size:12px;color:var(--muted);font-weight:400}
+.row input.amt{font-size:20px;text-align:right;padding:8px 10px;font-variant-numeric:tabular-nums}
+.row select{padding:8px 6px;font-size:14px}
+.row button.x{min-height:40px;padding:0;border:0;background:transparent;font-size:20px;color:var(--muted)}
+.row.changed input.amt{border-color:var(--changed);background:var(--changed-bg)}
+.row.skip input.amt{border-style:dashed}
+.row.removed .nm{text-decoration:line-through;color:var(--muted)}
+.row.removed input,.row.removed select{visibility:hidden}
+.addrow{display:grid;grid-template-columns:1fr 104px 76px;gap:6px;margin-top:10px}
+.addrow button{grid-column:1/-1}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.big{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.savebar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+.savebar .in{max-width:640px;margin:0 auto;display:flex;gap:8px}
+.savebar button.primary{flex:1;font-size:18px;min-height:52px}
+table.out{width:100%;border-collapse:collapse}
+table.out td{padding:8px 4px;border-bottom:1px solid var(--line);vertical-align:top}
+table.out td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums;font-weight:600}
+.copyline{display:flex;gap:8px;align-items:center}
+.copyline .v{flex:1;font-weight:600;font-size:18px;overflow-wrap:anywhere}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+/* Kitchen Batch Log v1.1.0. Static PWA; data lives in a Google Sheet behind an Apps Script web app. */
+const UNITS = ['g', 'ml', 'Tbsp', 'tsp', 'count', 'can'];
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }
+};
+let cfg = LS.get('kbl_cfg', { url: '', token: '', cook: '' });
+let state = LS.get('kbl_state', null);
+let drafts = LS.get('kbl_drafts', {});
+let queue = LS.get('kbl_queue', []);
+let view = { name: 'home' };
+let busy = false, flash = '', lastSaved = null, filter = '', confirmNoWeight = '', typed = null;
+
+const $app = document.getElementById('app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const key = s => String(s == null ? '' : s).trim().toLowerCase();
+const num = s => { const n = parseFloat(String(s == null ? '' : s).replace(',', '.')); return isFinite(n) ? n : 0; };
+const fmt = n => { const r = Math.round(n * 100) / 100; return String(r); };
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'b' + Date.now() + Math.random().toString(16).slice(2));
+const saveAll = () => { LS.set('kbl_cfg', cfg); LS.set('kbl_state', state); LS.set('kbl_drafts', drafts); LS.set('kbl_queue', queue); };
+
+/* ---------- setup link: #u=<script url>&t=<token> ---------- */
+(function importHash() {
+  if (location.hash.length < 4) return;
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get('u') && p.get('t')) {
+    cfg.url = p.get('u'); cfg.token = p.get('t'); saveAll();
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+})();
+
+/* ---------- API ---------- */
+async function call(method, body) {
+  if (!cfg.url) throw new Error('Not connected to a sheet yet.');
+  let res;
+  if (method === 'GET') {
+    res = await fetch(cfg.url + (cfg.url.includes('?') ? '&' : '?') + 'action=state&token=' + encodeURIComponent(cfg.token), { redirect: 'follow' });
+  } else {
+    res = await fetch(cfg.url, { method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ token: cfg.token }, body)) });
+  }
+  const txt = await res.text();
+  let j;
+  try { j = JSON.parse(txt); } catch (e) { const er = new Error('Unexpected reply from the sheet script. Check the URL, and that the deployment gives access to Anyone.'); er.server = true; throw er; }
+  if (!j.ok) { const er = new Error(j.error || 'Request failed'); er.server = true; throw er; }
+  return j;
+}
+
+async function refresh() {
+  if (!cfg.url) return;
+  try {
+    const j = await call('GET');
+    if (!queue.length) { state = j.state; saveAll(); if (view.name === 'home') render(); }
+  } catch (e) { /* offline: keep cached state */ }
+}
+
+async function flush(manual) {
+  if (busy || !queue.length) return;
+  busy = true;
+  if (manual) queue.forEach(q => { delete q.err; });
+  let last = null;
+  for (let i = 0; i < queue.length;) {
+    const q = queue[i];
+    if (q.err) { i++; continue; }
+    try {
+      last = await call('POST', q.body);
+      queue.splice(i, 1);
+    } catch (e) {
+      if (e.server) { q.err = e.message; i++; } else break; /* network down: stop and retry later */
+    }
+    LS.set('kbl_queue', queue);
+  }
+  busy = false;
+  if (last && !queue.length) { state = last.state; }
+  saveAll();
+  if (view.name === 'home' || view.name === 'done') render();
+}
+
+function enqueue(body, label) { queue.push({ body, label }); saveAll(); flush(); }
+
+/* ---------- local model helpers ---------- */
+const dishOf = k => (state && state.dishes || []).find(d => key(d.name) === k);
+const crono = name => { const s = (state && state.staples || []).find(x => key(x.name) === key(name)); return s && s.cronometer_name ? s.cronometer_name : ''; };
+const stapleUnit = name => { const s = (state && state.staples || []).find(x => key(x.name) === key(name)); return s ? s.unit : 'g'; };
+
+function draftFor(dish) {
+  const k = key(dish.name);
+  if (!drafts[k]) {
+    drafts[k] = {
+      date: today(), cook: cfg.cook || '', pot: dish.last_pot || '', gross: '', notes: '',
+      rows: dish.ingredients.map(i => ({ name: i.name, amount: i.amount > 0 ? fmt(i.amount) : '', unit: i.unit || 'g', last: i.amount || 0, lastUnit: i.unit || 'g', removed: false, touched: false })),
+      started: false
+    };
+  }
+  return drafts[k];
+}
+
+function potTare(name) { const p = (state.pots || []).find(x => x.name === name); return p ? p.tare : null; }
+function cookedOf(d) {
+  const g = num(d.gross);
+  if (!(g > 0)) return null;
+  if (!d.pot) return g;
+  const t = potTare(d.pot);
+  return t == null ? g : g - t;
+}
+function rowClass(r) {
+  if (r.removed) return 'row removed';
+  const a = num(r.amount);
+  if (!(a > 0)) return 'row skip';
+  if (!(r.last > 0) || a !== r.last || r.unit !== r.lastUnit) return 'row changed';
+  return 'row';
+}
+function rowHint(r) {
+  if (r.removed) return 'removed from this dish';
+  const a = num(r.amount);
+  if (!(r.last > 0)) return a > 0 ? 'new' : (String(r.amount).trim() === '' ? 'not entered yet' : 'none this batch');
+  if (!(a > 0)) return 'skipped this batch (last ' + fmt(r.last) + ' ' + r.lastUnit + ')';
+  if (a !== r.last || r.unit !== r.lastUnit) return 'last ' + fmt(r.last) + ' ' + r.lastUnit;
+  return 'same as last';
+}
+
+/* ---------- views ---------- */
+function render() {
+  const v = view.name;
+  if (!cfg.url || !state || v === 'setup') return renderSetup();
+  if (v === 'dish') return renderDish();
+  if (v === 'done') return renderDone();
+  renderHome();
+}
+
+function renderSetup() {
+  const connected = !!(cfg.url && state);
+  $app.innerHTML = `
+    <header class="bar">${connected ? '<button class="ghost small" data-act="home">Back</button>' : ''}<h1>Connect to your sheet</h1></header>
+    <div class="card">
+      <label for="s-url">Apps Script web app URL (ends in /exec)</label>
+      <input id="s-url" inputmode="url" autocomplete="off" value="${esc(typed ? typed.url : cfg.url)}" placeholder="https://script.google.com/macros/s/.../exec">
+      <label for="s-token">Token (from the Config tab of the sheet)</label>
+      <input id="s-token" autocomplete="off" value="${esc(typed ? typed.token : cfg.token)}">
+      <div class="err" id="s-err">${esc(flash)}</div>
+      <div class="links"><button class="primary" data-act="connect">Test and save</button>
+      ${connected ? '<button data-act="sharelink">Copy setup link for another phone</button>' : ''}</div>
+    </div>
+    <p class="muted">The URL and token are stored only on this phone. See README.md in the repo for the one-time sheet setup.</p>`;
+  flash = '';
+}
+
+function renderHome() {
+  const dishes = (state.dishes || []).slice().sort((a, b) => (b.last_date || '').localeCompare(a.last_date || '') || a.name.localeCompare(b.name));
+  const f = key(filter);
+  const shown = dishes.filter(d => !f || key(d.name).includes(f));
+  const pend = queue.length, bad = queue.filter(q => q.err);
+  $app.innerHTML = `
+    <header class="bar"><h1>Kitchen Batch Log</h1><button class="ghost small" data-act="setup">Setup</button></header>
+    ${pend ? `<div class="banner"><span>${pend} save${pend > 1 ? 's' : ''} waiting to sync${bad.length ? '. Sheet said: ' + esc(bad[0].err) : ''}</span><button class="small" data-act="retry">Retry</button></div>` : ''}
+    ${flash ? `<div class="banner"><span>${esc(flash)}</span></div>` : ''}
+    <input id="f" placeholder="Search dishes" value="${esc(filter)}" autocomplete="off">
+    <div style="height:10px"></div>
+    ${shown.map(d => {
+      const dr = drafts[key(d.name)];
+      return `<button class="dish" data-act="open" data-dish="${esc(key(d.name))}">
+        <span class="nm">${esc(d.name)} ${dr && dr.started ? '<span class="tag draft">in progress</span>' : ''}</span>
+        <span class="meta">${d.ingredients.length} items<br>${d.last_date ? 'last ' + esc(d.last_date) : 'not cooked yet'}</span></button>`;
+    }).join('') || '<p class="muted">No dishes match.</p>'}
+    <div class="card">
+      <label for="nd">Add a new dish</label>
+      <div class="two" style="grid-template-columns:1fr auto"><input id="nd" placeholder="Dish name" autocomplete="off"><button data-act="newdish">Add</button></div>
+    </div>`;
+  flash = '';
+}
+
+function renderDish() {
+  const dish = dishOf(view.dish);
+  if (!dish) { view = { name: 'home' }; return renderHome(); }
+  const d = draftFor(dish);
+  const users = state.users || [];
+  const c = cookedOf(d);
+  $app.innerHTML = `
+    <header class="bar"><button class="ghost small" data-act="home">Back</button><h1>${esc(dish.name)}</h1></header>
+    <div class="two">
+      <div><label for="d-date">Date</label><input id="d-date" type="date" value="${esc(d.date)}"></div>
+      <div><label for="d-cook">Cook</label><select id="d-cook"><option value=""></option>${users.map(u => `<option${u === d.cook ? ' selected' : ''}>${esc(u)}</option>`).join('')}</select></div>
+    </div>
+    <label>Ingredients (pre-filled with the last batch; 0 or blank skips one for this batch)</label>
+    <div class="card" id="rows">
+      ${d.rows.map((r, i) => `
+        <div class="${rowClass(r)}" data-i="${i}">
+          <div class="nm">${esc(r.name)}<div class="sub">${crono(r.name) ? esc(crono(r.name)) + ' · ' : ''}<span class="hint">${esc(rowHint(r))}</span></div></div>
+          <input class="amt" inputmode="decimal" autocomplete="off" aria-label="${esc(r.name)} amount" value="${esc(r.amount)}">
+          <select class="unit" aria-label="${esc(r.name)} unit">${UNITS.concat(UNITS.includes(r.unit) ? [] : [r.unit]).map(u => `<option${u === r.unit ? ' selected' : ''}>${esc(u)}</option>`).join('')}</select>
+          <button class="x" data-act="toggle" data-i="${i}" aria-label="${r.removed ? 'Restore' : 'Remove'} ${esc(r.name)}">${r.removed ? '↺' : '×'}</button>
+        </div>`).join('') || '<p class="muted">No ingredients yet. Add the first one below.</p>'}
+      <div class="addrow">
+        <input id="a-name" list="staples" placeholder="Add ingredient" autocomplete="off">
+        <input id="a-amt" class="amt" inputmode="decimal" placeholder="0" autocomplete="off" style="text-align:right">
+        <select id="a-unit">${UNITS.map(u => `<option>${u}</option>`).join('')}</select>
+        <button data-act="additem">Add ingredient</button>
+      </div>
+      <datalist id="staples">${(state.staples || []).map(s => `<option value="${esc(s.name)}">`).join('')}</datalist>
+    </div>
+    <label>Cooked weight (enter after cooking; the draft is kept on this phone until you save)</label>
+    <div class="card">
+      <div class="two">
+        <div><label for="d-pot">Pot</label><select id="d-pot"><option value="">No pot (net weight)</option>${(state.pots || []).map(p => `<option value="${esc(p.name)}"${p.name === d.pot ? ' selected' : ''}>${esc(p.name)} (${fmt(p.tare)} g)</option>`).join('')}</select></div>
+        <div><label for="d-gross" id="gross-lbl">${d.pot ? 'Full pot weight (g)' : 'Cooked weight (g)'}</label><input id="d-gross" class="amt" inputmode="decimal" autocomplete="off" value="${esc(d.gross)}" style="text-align:right;font-size:20px"></div>
+      </div>
+      <p style="margin:10px 0 0">Cooked food: <span class="big" id="cooked">${c == null ? 'not entered' : fmt(c) + ' g'}</span></p>
+      <details style="margin-top:8px"><summary class="muted">Add a pot</summary>
+        <div class="two" style="margin-top:8px"><input id="p-name" placeholder="Pot name" autocomplete="off"><input id="p-tare" inputmode="decimal" placeholder="Empty weight (g)" autocomplete="off"></div>
+        <button class="small" data-act="addpot" style="margin-top:8px">Save pot</button>
+      </details>
+    </div>
+    <label for="d-notes">Notes</label><input id="d-notes" value="${esc(d.notes)}" autocomplete="off">
+    <div class="err" id="d-err">${esc(flash)}</div>
+    <div class="links">
+      <button class="small" data-act="template">Save amounts as template only</button>
+      <button class="small" data-act="discard">Discard changes</button>
+    </div>
+    <div class="savebar"><div class="in"><button class="primary" data-act="save">${confirmNoWeight ? 'No ' + esc(confirmNoWeight) + ' entered. Tap again to save anyway' : 'Save batch'}</button></div></div>`;
+  flash = '';
+}
+
+function renderDone() {
+  const b = lastSaved;
+  if (!b) { view = { name: 'home' }; return renderHome(); }
+  const pending = queue.some(q => q.body.batch && q.body.batch.id === b.id);
+  $app.innerHTML = `
+    <header class="bar"><h1>Saved</h1><button class="small" data-act="home">Dishes</button></header>
+    ${pending ? '<div class="banner"><span>Saved on this phone. It will reach the sheet when you are back online.</span><button class="small" data-act="retry">Retry</button></div>' : ''}
+    <div class="card">
+      <label>Recipe name for Cronometer</label>
+      <div class="copyline"><span class="v">${esc(b.recipe)}</span><button class="small" data-act="copyname">Copy</button></div>
+      <label>Cooked weight</label>
+      <div class="big">${b.cooked == null ? 'not entered' : fmt(b.cooked) + ' g'}</div>
+    </div>
+    <div class="card">
+      <table class="out">${b.lines.map(l => `<tr><td>${esc(l.crono || l.name)}${l.crono ? `<div class="sub muted">${esc(l.name)}</div>` : ''}</td>
+        <td class="n">${l.change === 'omitted' ? 'none' : esc(fmt(l.amount) + ' ' + l.unit)}</td>
+        <td><span class="tag ${esc(l.change)}">${esc(l.change)}${l.change === 'changed' || l.change === 'omitted' ? ' (was ' + esc(fmt(l.prev)) + ')' : ''}</span></td></tr>`).join('')}</table>
+      <div class="links"><button data-act="copylist">Copy ingredient list</button></div>
+      <div class="muted" id="c-msg" style="margin-top:6px">${esc(flash)}</div>
+    </div>`;
+  flash = '';
+}
+
+/* ---------- actions ---------- */
+function collect(dish, d) {
+  const live = d.rows.filter(r => !r.removed);
+  const items = live.filter(r => num(r.amount) > 0).map(r => ({ name: r.name, amount: num(r.amount), unit: r.unit }));
+  const template = live.map(r => ({ name: r.name, amount: num(r.amount) > 0 ? num(r.amount) : (r.last || 0), unit: num(r.amount) > 0 ? r.unit : r.lastUnit }));
+  const hadTemplate = dish.ingredients.some(i => i.amount > 0);
+  const lines = items.map(it => {
+    const r = d.rows.find(x => x.name === it.name);
+    let change = 'same';
+    if (!hadTemplate) change = 'first';
+    else if (!(r.last > 0)) change = 'new';
+    else if (it.amount !== r.last || it.unit !== r.lastUnit) change = 'changed';
+    return { name: it.name, crono: crono(it.name), amount: it.amount, unit: it.unit, prev: r.last, change };
+  });
+  d.rows.forEach(r => { if (r.last > 0 && (r.removed || !(num(r.amount) > 0))) lines.push({ name: r.name, crono: crono(r.name), amount: 0, unit: r.lastUnit, prev: r.last, change: 'omitted' }); });
+  return { items, template, lines };
+}
+
+function applyTemplateLocally(dish, template, date, pot, countBatch) {
+  dish.ingredients = template.map(t => ({ name: t.name, amount: t.amount, unit: t.unit }));
+  if (countBatch) { dish.batches = (dish.batches || 0) + 1; if (date >= (dish.last_date || '')) { dish.last_date = date; dish.last_pot = pot || ''; } }
+  template.forEach(t => { if (!state.staples.some(s => key(s.name) === key(t.name))) state.staples.push({ name: t.name, cronometer_name: '', unit: t.unit }); });
+}
+
+function saveBatch() {
+  const dish = dishOf(view.dish), d = draftFor(dish);
+  const { items, template, lines } = collect(dish, d);
+  if (!items.length) { flash = 'Enter at least one ingredient amount.'; return renderDish(); }
+  if (!d.date) { flash = 'Pick a date.'; return renderDish(); }
+  const cooked = cookedOf(d);
+  if (cooked != null && cooked <= 0) { flash = 'Full pot weight is not more than the empty pot. Check the pot and the weight.'; return renderDish(); }
+  const missing = [];
+  const salt = d.rows.find(r => !r.removed && key(r.name) === 'salt');
+  if (salt && String(salt.amount).trim() === '') missing.push('salt');
+  if (cooked == null) missing.push('cooked weight');
+  if (missing.length && !confirmNoWeight) { confirmNoWeight = missing.join(' or '); return renderDish(); }
+  confirmNoWeight = '';
+  const id = uid();
+  const batch = { id, date: d.date, dish: dish.name, cook: d.cook, pot: d.pot, tare: d.pot ? potTare(d.pot) : '', gross: num(d.gross) > 0 ? num(d.gross) : '', cooked: cooked == null ? '' : cooked, notes: d.notes, items, template };
+  if (d.cook) cfg.cook = d.cook;
+  applyTemplateLocally(dish, template, d.date, d.pot, true);
+  delete drafts[key(dish.name)];
+  lastSaved = { id, recipe: dish.name + ' ' + d.date, cooked, lines };
+  view = { name: 'done' };
+  enqueue({ action: 'saveBatch', batch }, dish.name);
+  render(); window.scrollTo(0, 0);
+}
+
+function saveTemplate() {
+  const dish = dishOf(view.dish), d = draftFor(dish);
+  const { template } = collect(dish, d);
+  applyTemplateLocally(dish, template, '', '', false);
+  delete drafts[key(dish.name)];
+  enqueue({ action: 'saveDish', dish: dish.name, template }, dish.name);
+  flash = 'Template saved for ' + dish.name + '.';
+  view = { name: 'home' }; render();
+}
+
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) {
+    try { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch (e2) { return false; }
+  }
+}
+
+document.addEventListener('click', async ev => {
+  const el = ev.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+  if (act !== 'save') confirmNoWeight = '';
+  if (act === 'home') { view = { name: 'home' }; LS.set('kbl_drafts', drafts); render(); window.scrollTo(0, 0); refresh(); }
+  else if (act === 'setup') { typed = null; view = { name: 'setup' }; render(); }
+  else if (act === 'retry') { flush(true); }
+  else if (act === 'open') { view = { name: 'dish', dish: el.dataset.dish }; render(); window.scrollTo(0, 0); }
+  else if (act === 'connect') {
+    const url = document.getElementById('s-url').value.trim(), token = document.getElementById('s-token').value.trim();
+    const old = Object.assign({}, cfg);
+    cfg.url = url; cfg.token = token; el.disabled = true; el.textContent = 'Checking...';
+    try { const j = await call('GET'); state = j.state; typed = null; saveAll(); view = { name: 'home' }; flash = 'Connected. ' + state.dishes.length + ' dishes loaded.'; }
+    catch (e) { cfg = old; typed = { url, token }; flash = e.server ? e.message : 'Could not reach the script. Check the URL and your connection.'; view = { name: 'setup' }; }
+    render();
+  }
+  else if (act === 'sharelink') {
+    const link = location.origin + location.pathname + '#u=' + encodeURIComponent(cfg.url) + '&t=' + encodeURIComponent(cfg.token);
+    const ok = await copyText(link);
+    document.getElementById('s-err').textContent = ok ? 'Setup link copied. Open it once on the other phone.' : link;
+  }
+  else if (act === 'newdish') {
+    const name = document.getElementById('nd').value.trim();
+    if (!name) return;
+    if (!dishOf(key(name))) state.dishes.push({ name, ingredients: [], last_date: '', last_pot: '', batches: 0 });
+    saveAll(); view = { name: 'dish', dish: key(name) }; render(); window.scrollTo(0, 0);
+  }
+  else if (act === 'toggle') {
+    const d = draftFor(dishOf(view.dish)); const r = d.rows[+el.dataset.i];
+    r.removed = !r.removed; d.started = true; LS.set('kbl_drafts', drafts); renderDish();
+  }
+  else if (act === 'additem') {
+    const d = draftFor(dishOf(view.dish));
+    const name = document.getElementById('a-name').value.trim();
+    if (!name) return;
+    const amt = document.getElementById('a-amt').value.trim(), unit = document.getElementById('a-unit').value;
+    const ex = d.rows.find(r => key(r.name) === key(name));
+    if (ex) { ex.removed = false; if (amt) { ex.amount = amt; ex.unit = unit; } }
+    else d.rows.push({ name, amount: amt, unit, last: 0, lastUnit: unit, removed: false, touched: true });
+    d.started = true; LS.set('kbl_drafts', drafts); renderDish();
+    const n = document.getElementById('a-name'); if (n) n.focus();
+  }
+  else if (act === 'addpot') {
+    const name = document.getElementById('p-name').value.trim(), tare = num(document.getElementById('p-tare').value);
+    if (!name || !(tare > 0)) { flash = 'A pot needs a name and its empty weight.'; return renderDish(); }
+    const ex = state.pots.find(p => key(p.name) === key(name));
+    if (ex) ex.tare = tare; else state.pots.push({ name, tare });
+    const d = draftFor(dishOf(view.dish)); d.pot = ex ? ex.name : name; d.started = true;
+    enqueue({ action: 'addPot', name: d.pot, tare }, 'pot ' + name); renderDish();
+  }
+  else if (act === 'save') saveBatch();
+  else if (act === 'template') saveTemplate();
+  else if (act === 'discard') { delete drafts[view.dish]; const dd = dishOf(view.dish); if (dd && !dd.ingredients.length && !dd.batches) state.dishes = state.dishes.filter(x => x !== dd); saveAll(); view = { name: 'home' }; render(); }
+  else if (act === 'copyname') { const ok = await copyText(lastSaved.recipe); document.getElementById('c-msg').textContent = ok ? 'Recipe name copied.' : 'Copy failed. Select the text manually.'; }
+  else if (act === 'copylist') {
+    const b = lastSaved;
+    const t = [b.recipe].concat(b.lines.filter(l => l.change !== 'omitted').map(l => fmt(l.amount) + ' ' + l.unit + ' ' + (l.crono || l.name)))
+      .concat(b.lines.filter(l => l.change === 'omitted').map(l => 'omit: ' + (l.crono || l.name)))
+      .concat(['Cooked weight: ' + (b.cooked == null ? 'not entered' : fmt(b.cooked) + ' g')]).join('\n');
+    const ok = await copyText(t); document.getElementById('c-msg').textContent = ok ? 'Ingredient list copied.' : 'Copy failed.';
+  }
+});
+
+document.addEventListener('input', ev => {
+  const t = ev.target;
+  if (t.id === 'f') { filter = t.value; const pos = t.selectionStart; renderHome(); const f = document.getElementById('f'); f.focus(); try { f.setSelectionRange(pos, pos); } catch (e) { /* ignore */ } return; }
+  if (view.name !== 'dish') return;
+  const dish = dishOf(view.dish); if (!dish) return;
+  const d = draftFor(dish);
+  const rowEl = t.closest('.row');
+  if (rowEl && rowEl.dataset.i != null) {
+    const r = d.rows[+rowEl.dataset.i];
+    if (t.classList.contains('amt')) r.amount = t.value;
+    if (t.classList.contains('unit')) r.unit = t.value;
+    r.touched = true; d.started = true;
+    rowEl.className = rowClass(r);
+    rowEl.querySelector('.hint').textContent = rowHint(r);
+  } else if (t.id === 'd-date') { d.date = t.value; d.started = true; }
+  else if (t.id === 'd-cook') { d.cook = t.value; }
+  else if (t.id === 'd-notes') { d.notes = t.value; d.started = true; }
+  else if (t.id === 'd-pot' || t.id === 'd-gross') {
+    if (t.id === 'd-pot') d.pot = t.value; else d.gross = t.value;
+    d.started = true;
+    document.getElementById('gross-lbl').textContent = d.pot ? 'Full pot weight (g)' : 'Cooked weight (g)';
+    const c = cookedOf(d);
+    document.getElementById('cooked').textContent = c == null ? 'not entered' : fmt(c) + ' g';
+  } else return;
+  LS.set('kbl_drafts', drafts);
+});
+document.addEventListener('change', ev => { if (ev.target.tagName === 'SELECT') ev.target.dispatchEvent(new Event('input', { bubbles: true })); });
+document.addEventListener('focusin', ev => { if (ev.target.classList && ev.target.classList.contains('amt')) { try { ev.target.select(); } catch (e) { /* ignore */ } } });
+document.addEventListener('keydown', ev => {
+  if (ev.key !== 'Enter') return;
+  if (ev.target.id === 'nd') document.querySelector('[data-act="newdish"]').click();
+  if (ev.target.id === 'a-name' || ev.target.id === 'a-amt') document.querySelector('[data-act="additem"]').click();
+});
+window.addEventListener('online', () => flush(true));
+
+render();
+refresh().then(() => flush());
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
