@@ -78,8 +78,8 @@ table.out td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-
 <div id="app"></div>
 <script>
 'use strict';
-/* Kitchen Batch Log v1.1.0. Static PWA; data lives in a Google Sheet behind an Apps Script web app. */
-const UNITS = ['g', 'ml', 'Tbsp', 'tsp', 'count', 'can'];
+/* Kitchen Batch Log v1.2.0. Static PWA; data lives in a Google Sheet behind an Apps Script web app. */
+const UNITS = ['g', 'ml', 'Tbsp', 'tsp', 'cup', 'pack', 'count', 'can'];
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } }

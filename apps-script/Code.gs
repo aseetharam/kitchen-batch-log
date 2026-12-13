@@ -1,9 +1,9 @@
 /**
- * Kitchen Batch Log - Google Apps Script backend (v1.1.1)
+ * Kitchen Batch Log - Google Apps Script backend (v1.2.0)
  * Bound to a Google Sheet. Run setup() once, then deploy as a web app
  * (Execute as: Me, Who has access: Anyone). See README.md.
  */
-const VERSION = '1.1.1';
+const VERSION = '1.2.0';
 const USERS = ['Arun', 'Haninder'];
 
 const HEADERS = {
@@ -20,8 +20,8 @@ const SEED_DISHES = {
   'Dosa batter': [['White rice (uncooked)', 1195, 'g'], ['Poha thin', 70, 'g'], ['Urad dal', 204, 'g'], ['Salt', 0, 'g']],
   'Idli batter': [['Idli rava', 281, 'g'], ['Urad dal', 400, 'g'], ['Salt', 0, 'g']],
   'Rava idli': [['Sooji', 325, 'g'], ['Urad dal', 15, 'g'], ['Chana dal', 20, 'g'], ['Vegetable oil', 0.5, 'Tbsp'], ['Yogurt', 250, 'g'], ['Cashew nuts', 20, 'g'], ['Eno or baking soda', 0, 'g'], ['Salt', 0, 'g']],
-  'Sambar': [['Toor dal', 210, 'g'], ['Olive oil', 0.5, 'Tbsp'], ['Tomato', 261, 'g'], ['Carrot', 55, 'g'], ['Potato', 181, 'g'], ['Tamarind', 15, 'g'], ['Green beans', 30, 'g'], ['Onions', 104, 'g'], ['Sambar powder', 0, 'g'], ['Salt', 0, 'g']],
-  'Coconut chutney': [['Chana dal roasted', 35, 'g'], ['Coconut (grated)', 129, 'g'], ['Serrano pepper', 2, 'g'], ['Curry leaf', 5, 'g'], ['Cilantro', 5, 'g'], ['Garlic', 10, 'g'], ['Salt', 0, 'g']],
+  'Sambar': [['Toor dal', 300, 'g'], ['Olive oil', 1, 'tsp'], ['Tomato', 160, 'g'], ['Carrot', 28, 'g'], ['Potato', 159, 'g'], ['Tamarind', 17.6, 'g'], ['Green beans', 30, 'g'], ['Onions', 98, 'g'], ['Garlic', 14.8, 'g'], ['Sambar powder', 0, 'g'], ['Salt', 0, 'g']],
+  'Coconut chutney': [['Coconut (grated)', 109.3, 'g'], ['Chana dal roasted', 20, 'g'], ['Garlic', 11.4, 'g'], ['Tamarind', 3, 'g'], ['Green chilli', 15.3, 'g'], ['Curry leaf', 3.6, 'g'], ['Salt', 0, 'g']],
   'Yellow dal': [['Masoor dal', 74, 'g'], ['Mung dal', 87, 'g'], ['Olive oil', 0.5, 'Tbsp'], ['Tomato', 188, 'g'], ['Onions', 99, 'g'], ['Garlic', 13, 'g'], ['Salt', 0, 'g']],
   'Masoor dal': [['Masoor dal', 200, 'g'], ['Mustard seeds', 1, 'Tbsp'], ['Olive oil', 0.4, 'Tbsp'], ['Garam masala', 1, 'Tbsp'], ['Turmeric powder', 1, 'tsp'], ['Tomato', 411, 'g'], ['Garlic', 21, 'g'], ['Salt', 0, 'g']],
   'Chole (desi chickpea)': [['Desi chickpea (dry)', 250, 'g'], ['Vegetable oil', 1, 'Tbsp'], ['Tomato', 354, 'g'], ['Onions', 118, 'g'], ['Ginger', 5, 'g'], ['Garlic', 9, 'g'], ['Chole masala', 0, 'g'], ['Salt', 0, 'g']],
@@ -34,7 +34,15 @@ const SEED_DISHES = {
   'Corn soup': [['Corn flour', 20, 'g'], ['Cream of corn', 1, 'can'], ['Green beans', 18, 'g'], ['Corn (frozen)', 109, 'g'], ['Green onion', 0, 'g'], ['Cabbage', 88, 'g'], ['Carrot', 58, 'g'], ['Soy sauce', 0, 'g'], ['Salt', 0, 'g']],
   'Pizza': [['Bread flour', 150, 'g'], ['Olive oil', 0.25, 'Tbsp'], ['Sugar', 4, 'g'], ['Salt', 4, 'g'], ['Yeast', 4, 'g'], ['Cheddar cheese', 6, 'g'], ['Mozzarella cheese', 100, 'g'], ['Marinara sauce', 90, 'g']],
   'Banana muffins': [['Coconut oil', 57, 'g'], ['Pancake mix', 253, 'g'], ['Bananas', 367, 'g'], ['Eggs', 1, 'count'], ['Brown sugar', 30, 'g'], ['Milk', 180, 'g'], ['Chocolate chips', 111, 'g'], ['Vanilla extract', 1, 'tsp']],
-  'Gajar halwa': [['Cashew nuts', 24, 'g'], ['Sugar', 119, 'g'], ['Ghee', 35, 'g'], ['Milk', 240, 'g'], ['Condensed milk', 45, 'g'], ['Carrot', 731, 'g']]
+  'Gajar halwa': [['Cashew nuts', 24, 'g'], ['Sugar', 119, 'g'], ['Ghee', 35, 'g'], ['Milk', 240, 'g'], ['Condensed milk', 45, 'g'], ['Carrot', 731, 'g']],
+  'Tikka masala': [['Onions', 104, 'g'], ['Tomato', 408, 'g'], ['Bell pepper', 141, 'g'], ['Paneer', 267, 'g'], ['Ginger', 7, 'g'], ['Garlic', 5, 'g'], ['Heavy cream', 75, 'g'], ['Olive oil', 2, 'tsp'], ['Salt', 0, 'g']],
+  'Hummus': [['Chickpeas (boiled)', 447, 'g'], ['Garlic', 15.3, 'g'], ['Olive oil', 1, 'tsp'], ['Lemon juice', 29, 'g'], ['Salt', 0, 'g']],
+  'Veg curry': [['Olive oil', 3, 'Tbsp'], ['Onions', 182.9, 'g'], ['Potato', 227, 'g'], ['Carrot', 156, 'g'], ['Eggplant', 341, 'g'], ['All purpose flour', 2, 'Tbsp'], ['Ginger', 6.2, 'g'], ['Vegetable broth', 3, 'cup'], ['Salt', 0, 'g']],
+  'Paneer burji': [['Olive oil', 1, 'tsp'], ['Onions', 136, 'g'], ['Paneer', 557, 'g'], ['Green chilli', 2, 'g'], ['Salt', 0, 'g']],
+  'Bean soup': [['16 bean mix (dry)', 570, 'g'], ['Onions', 142, 'g'], ['Vegetable broth', 2, 'cup'], ['Chipotle sauce', 24, 'g'], ['Salt', 0, 'g']],
+  'Fajita': [['Olive oil', 1, 'tsp'], ['Bell pepper', 442, 'g'], ['Onions', 339, 'g'], ['Salt', 0, 'g']],
+  'Spinach filling': [['Olive oil', 1, 'tsp'], ['Onions', 223, 'g'], ['Garlic', 15, 'g'], ['Spinach', 3, 'pack'], ['Salt', 0, 'g']],
+  'Black beans': [['Black beans (dry)', 458, 'g'], ['Salt', 0, 'g']]
 };
 
 // Labelled pots and their empty weights in grams. Written by setup() on a fresh Pots tab and by replacePots().
@@ -364,4 +372,17 @@ function replacePots() {
   if (last > 1) s.getRange(2, 1, last - 1, 2).clearContent();
   s.getRange(2, 1, SEED_POTS.length, 2).setValues(SEED_POTS);
   Logger.log('Pots replaced: ' + SEED_POTS.length + ' pots written.');
+}
+
+/** Writes the SEED_DISHES template for the dishes added or changed in 1.2.0. Existing rows are replaced in place; safe to run again. */
+function addNewDishes() {
+  const NAMES = ['Tikka masala', 'Hummus', 'Veg curry', 'Paneer burji', 'Bean soup', 'Fajita', 'Spinach filling', 'Black beans', 'Coconut chutney', 'Sambar'];
+  const staples = [];
+  NAMES.forEach(function (d) {
+    const template = SEED_DISHES[d].map(function (i) { return { name: i[0], amount: i[1], unit: i[2] }; });
+    replaceTemplate_(d, template);
+    template.forEach(function (t) { staples.push(t); });
+  });
+  addStaples_(staples);
+  Logger.log('Dishes written: ' + NAMES.length + '.');
 }

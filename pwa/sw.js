@@ -1,5 +1,5 @@
 /* Kitchen Batch Log service worker. Bump CACHE when the app files change. */
-const CACHE = 'kbl-v2';
+const CACHE = 'kbl-v3';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
