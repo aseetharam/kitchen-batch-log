@@ -1,6 +1,6 @@
 # Kitchen Batch Log
 
-A small PWA for recording ingredient weights each time a dish is cooked. Data is stored in a Google Sheet through an Apps Script web app. Version 1.1.0.
+A small PWA for recording ingredient weights each time a dish is cooked. Data is stored in a Google Sheet through an Apps Script web app. Version 1.1.1.
 
 - `pwa/` static app (index.html, manifest, service worker, icons). Host on GitHub Pages.
 - `apps-script/Code.gs` backend, pasted into the sheet's script editor.
@@ -10,7 +10,7 @@ A small PWA for recording ingredient weights each time a dish is cooked. Data is
 1. Create a blank Google Sheet (any name).
 2. Extensions > Apps Script. Delete the sample code, paste all of `apps-script/Code.gs`, save.
 3. Select the `setup` function in the toolbar and click Run. Approve the permission prompt.
-   This creates the tabs `Dishes`, `Staples`, `Pots`, `Batches`, `BatchItems`, `Config` and seeds 18 dishes and 8 pot tares.
+   This creates the tabs `Dishes`, `Staples`, `Pots`, `Batches`, `BatchItems`, `Config` and seeds 18 dishes and 11 labelled pots.
 4. Deploy > New deployment > type Web app. Execute as: Me. Who has access: Anyone. Deploy and copy the URL ending in `/exec`.
 5. Open the `Config` tab and copy the `token` value.
 
@@ -49,13 +49,18 @@ Repo Settings > Pages > Deploy from branch `main`, folder `/ (root)`. The app is
 - Spice blends that contain salt (sambar powder, chole masala, pav bhaji masala and similar) are seeded as rows where typical. Add others per dish as needed.
 - A sheet created with v1.0.0: paste the new `Code.gs`, run `addSaltToAllDishes` once, then redeploy as a new version.
 
+## Pots
+
+- A sheet created before v1.1.1 has placeholder pot names. Paste the new `Code.gs`, run `replacePots` once, then Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy.
+- `replacePots` overwrites the whole `Pots` tab with `SEED_POTS`, so any pot added in the app since setup is dropped; add it again in the app if needed. Batches already saved keep their old pot names.
+
 ## The sheet
 
 | Tab | Purpose | Edit by hand? |
 |---|---|---|
 | `Dishes` | One row per dish ingredient with the last amount | Yes. Add dishes here or in the app. Keep the four columns. |
 | `Staples` | Ingredient names for autocomplete. `cronometer_name` is the exact food you pick in Cronometer; when filled, the app shows it. | Yes |
-| `Pots` | Pot names and empty weights. Seeded names are just the 2023 tare values; rename them. | Yes |
+| `Pots` | Pot names and empty weights (grams). Seeded with the labelled pots in `SEED_POTS`. | Yes |
 | `Batches` | One row per batch, with `entered_<name>` checkboxes to tick once it is in Cronometer | Checkboxes and notes |
 | `BatchItems` | One row per ingredient per batch, with previous amount and change | No |
 | `Config` | Token and user names | Users only |

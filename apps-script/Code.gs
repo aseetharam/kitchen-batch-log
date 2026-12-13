@@ -1,9 +1,9 @@
 /**
- * Kitchen Batch Log - Google Apps Script backend (v1.1.0)
+ * Kitchen Batch Log - Google Apps Script backend (v1.1.1)
  * Bound to a Google Sheet. Run setup() once, then deploy as a web app
  * (Execute as: Me, Who has access: Anyone). See README.md.
  */
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const USERS = ['Arun', 'Haninder'];
 
 const HEADERS = {
@@ -37,8 +37,8 @@ const SEED_DISHES = {
   'Gajar halwa': [['Cashew nuts', 24, 'g'], ['Sugar', 119, 'g'], ['Ghee', 35, 'g'], ['Milk', 240, 'g'], ['Condensed milk', 45, 'g'], ['Carrot', 731, 'g']]
 };
 
-// Tare weights found in the workbook. Rename them in the Pots tab to something recognizable.
-const SEED_POTS = [['Pot 823 g', 823], ['Pot 827 g', 827], ['Pot 852 g', 852], ['Pot 928 g', 928], ['Pot 1004 g', 1004], ['Pot 1204 g', 1204], ['Pot 1336 g', 1336], ['Pot 1368 g', 1368]];
+// Labelled pots and their empty weights in grams. Written by setup() on a fresh Pots tab and by replacePots().
+const SEED_POTS = [['Blue Pot', 1433], ['Blue Pan', 1094], ['Blue Stir fry', 1013], ['Grey L-Pot', 1526], ['Grey Pan', 1370], ['Grey S-Pot', 1060], ['Grey Stirfry - L', 1196], ['Grey Stirfry - M', 929], ['Small Instapot', 500], ['Large Instapot', 827], ['Dosa Pot', 1336]];
 
 // Extra pantry items from the workbook that are not in a seeded dish (used for autocomplete).
 const SEED_STAPLES_EXTRA = ['Brown rice (uncooked)', 'Dosa rice (uncooked)', 'Oats', 'Poha thick', 'Atta (Golden Temple)', 'Coarse sooji', 'Walnuts', 'Pecans', 'Peanuts', 'Methi', 'Whole yellow peas', 'Whole masoor', 'Black beans (canned)', 'Kidney beans (canned)', 'Black gram', 'Kabuli chickpea (dry)', 'Frozen peas', 'Coconut milk', 'Butter', 'Sour cream', 'Honey', 'Parmesan cheese', 'Pav bhaji masala', 'Pea protein isolate', 'Jaggery', 'Baby potatoes', 'Bell pepper', 'Water'];
@@ -355,4 +355,13 @@ function addSaltToAllDishes() {
   });
   addStaples_([{ name: 'Salt', unit: 'g' }]);
   Logger.log('Salt row added to ' + n + ' dishes.');
+}
+
+/** Replaces every pot in the Pots tab with SEED_POTS. Safe to run again; Batches and BatchItems keep their old pot names. */
+function replacePots() {
+  const s = sheet_('Pots');
+  const last = s.getLastRow();
+  if (last > 1) s.getRange(2, 1, last - 1, 2).clearContent();
+  s.getRange(2, 1, SEED_POTS.length, 2).setValues(SEED_POTS);
+  Logger.log('Pots replaced: ' + SEED_POTS.length + ' pots written.');
 }
