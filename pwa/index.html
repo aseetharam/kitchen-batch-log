@@ -72,13 +72,15 @@ table.out td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-
 .copyline{display:flex;gap:8px;align-items:center}
 .copyline .v{flex:1;font-weight:600;font-size:18px;overflow-wrap:anywhere}
 .links{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dishrow{display:flex;gap:6px;margin-bottom:8px}
+.dishrow .dish{margin-bottom:0;flex:1;min-width:0}
 </style>
 </head>
 <body>
 <div id="app"></div>
 <script>
 'use strict';
-/* Kitchen Batch Log v1.2.0. Static PWA; data lives in a Google Sheet behind an Apps Script web app. */
+/* Kitchen Batch Log v1.3.0. Static PWA; data lives in a Google Sheet behind an Apps Script web app. */
 const UNITS = ['g', 'ml', 'Tbsp', 'tsp', 'cup', 'pack', 'count', 'can'];
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -90,6 +92,7 @@ let drafts = LS.get('kbl_drafts', {});
 let queue = LS.get('kbl_queue', []);
 let view = { name: 'home' };
 let busy = false, flash = '', lastSaved = null, filter = '', confirmNoWeight = '', typed = null;
+let portion = { g: '', k: '', from: 'g' }, portionBase = null; /* portion calculator: not saved anywhere */
 
 const $app = document.getElementById('app');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -99,6 +102,56 @@ const fmt = n => { const r = Math.round(n * 100) / 100; return String(r); };
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : 'b' + Date.now() + Math.random().toString(16).slice(2));
 const saveAll = () => { LS.set('kbl_cfg', cfg); LS.set('kbl_state', state); LS.set('kbl_drafts', drafts); LS.set('kbl_queue', queue); };
+
+/* ---------- nutrition (pure: no DOM, no globals; tested by tests/nutrition.test.js) ---------- */
+/* rows: [{ name, amount, unit, removed }]; staples: [{ name, kcal, protein, carbs, fat, g_per_tbsp, g_per_count }] per 100 g. */
+function computeNutrition(rows, staples, cookedG) {
+  const k = s => String(s == null ? '' : s).trim().toLowerCase();
+  const val = v => (v === null || v === undefined || v === '' || !isFinite(Number(v))) ? null : Number(v);
+  const byName = {};
+  (staples || []).forEach(s => { if (s && !(k(s.name) in byName)) byName[k(s.name)] = s; });
+  const tot = { kcal: 0, protein: 0, carbs: 0, fat: 0 };
+  const missing = [];
+  let counted = 0;
+  const items = (rows || []).map(r => {
+    const a = r ? r.amount : null;
+    const amt = parseFloat(String(a == null ? '' : a).replace(',', '.'));
+    if (!r || r.removed || !(amt > 0)) return { ignored: true, grams: null, kcal: null };
+    const s = byName[k(r.name)] || {};
+    const tb = val(s.g_per_tbsp), ct = val(s.g_per_count), u = k(r.unit);
+    let g = null;
+    if (u === 'g' || u === 'ml') g = amt;
+    else if (u === 'tbsp' && tb > 0) g = amt * tb;
+    else if (u === 'tsp' && tb > 0) g = amt * tb / 3;
+    else if (u === 'cup' && tb > 0) g = amt * tb * 16;
+    else if ((u === 'count' || u === 'can' || u === 'pack') && ct > 0) g = amt * ct;
+    const per = [val(s.kcal), val(s.protein), val(s.carbs), val(s.fat)];
+    if (g == null || per.some(x => x == null)) { missing.push(r.name); return { ignored: false, grams: g, kcal: null }; }
+    const f = g / 100;
+    tot.kcal += per[0] * f; tot.protein += per[1] * f; tot.carbs += per[2] * f; tot.fat += per[3] * f;
+    counted++;
+    return { ignored: false, grams: g, kcal: per[0] * f };
+  });
+  return Object.assign(withPerGram(tot, cookedG, missing), { items, counted });
+}
+/* Adds per-100 g values and kcal per g (null without a positive cooked weight) to batch totals. */
+function withPerGram(t, cookedG, missing) {
+  const c = cookedG != null && Number(cookedG) > 0 ? Number(cookedG) : null;
+  const per = v => (c && v != null ? v * 100 / c : null);
+  return {
+    kcal: t.kcal, protein: t.protein, carbs: t.carbs, fat: t.fat, cooked_g: c,
+    per100: c ? { kcal: per(t.kcal), protein: per(t.protein), carbs: per(t.carbs), fat: per(t.fat) } : null,
+    kcal_per_g: c && t.kcal != null ? t.kcal / c : null,
+    missing: (missing || []).slice()
+  };
+}
+/* Nutrition for a portion of the cooked dish, or null when grams or per-100 g values are missing. */
+function portionOf(n, grams) {
+  if (!n || !n.per100 || !(grams > 0)) return null;
+  const f = grams / 100, m = v => (v == null ? null : v * f);
+  return { grams, kcal: m(n.per100.kcal), protein: m(n.per100.protein), carbs: m(n.per100.carbs), fat: m(n.per100.fat) };
+}
+/* ---------- end nutrition ---------- */
 
 /* ---------- setup link: #u=<script url>&t=<token> ---------- */
 (function importHash() {
@@ -199,12 +252,80 @@ function rowHint(r) {
   return 'same as last';
 }
 
+/* ---------- nutrition display (kcal whole, macros 1 decimal, kcal per g 2 decimals) ---------- */
+const k0 = v => (v == null ? '' : String(Math.round(v)));
+const m1 = v => (v == null ? '' : (Math.round(v * 10) / 10).toFixed(1));
+const g2 = v => (v == null ? '' : v.toFixed(2));
+const draftNutrition = d => computeNutrition(d.rows, state.staples || [], cookedOf(d));
+const nutFromBatch = lb => withPerGram({ kcal: lb.kcal, protein: lb.protein, carbs: lb.carbs, fat: lb.fat }, lb.cooked_g, lb.missing || []);
+function rowKcal(it) {
+  if (!it || it.ignored) return '';
+  return it.kcal == null ? ' · no calorie data' : ' · ' + k0(it.kcal) + ' kcal';
+}
+function nutSummary(n) {
+  if (!n) return '';
+  if (n.counted === 0 && !n.missing.length) return '<p class="muted" style="margin:0">Enter ingredient amounts to see calories.</p>';
+  const p = n.per100, inc = n.missing.length > 0;
+  const line = (lbl, a, b) => `<tr><td>${lbl}</td><td class="n">${a}</td><td class="n">${p ? b : ''}</td></tr>`;
+  return `${inc ? `<div class="banner"><span>No calorie data for: ${esc(n.missing.join(', '))}. Totals are incomplete and leave ${n.missing.length > 1 ? 'these' : 'it'} out. Fill the per 100 g values (and g_per_tbsp or g_per_count for spoon and count units) in the Staples tab.</span></div>` : ''}
+    <table class="out">
+      <tr><td></td><td class="n">Batch${inc ? ' (incomplete)' : ''}</td><td class="n">${p ? 'Per 100 g' : ''}</td></tr>
+      ${line('kcal', k0(n.kcal), p && k0(p.kcal))}
+      ${line('Protein (g)', m1(n.protein), p && m1(p.protein))}
+      ${line('Carbs (g)', m1(n.carbs), p && m1(p.carbs))}
+      ${line('Fat (g)', m1(n.fat), p && m1(p.fat))}
+    </table>
+    ${p ? `<p style="margin:10px 0 0">kcal per g: <span class="big">${g2(n.kcal_per_g)}</span></p>` : '<p class="muted" style="margin:10px 0 0">Per 100 g and kcal per g need the cooked weight.</p>'}`;
+}
+function nutLines(n) {
+  if (!n) return [];
+  const out = ['Batch' + (n.missing.length ? ' (incomplete, no data for ' + n.missing.join(', ') + ')' : '') + ': ' + k0(n.kcal) + ' kcal, protein ' + m1(n.protein) + ' g, carbs ' + m1(n.carbs) + ' g, fat ' + m1(n.fat) + ' g'];
+  if (n.per100) out.push('Per 100 g cooked: ' + k0(n.per100.kcal) + ' kcal, protein ' + m1(n.per100.protein) + ' g, carbs ' + m1(n.per100.carbs) + ' g, fat ' + m1(n.per100.fat) + ' g', 'kcal per g: ' + g2(n.kcal_per_g));
+  return out;
+}
+function portionHtml() {
+  return `<label>Portion (not saved)</label>
+    <div class="two">
+      <div><label for="pg">Grams</label><input id="pg" class="amt" inputmode="decimal" autocomplete="off" value="${esc(portion.g)}" style="text-align:right;font-size:20px"></div>
+      <div><label for="pk">kcal</label><input id="pk" class="amt" inputmode="decimal" autocomplete="off" value="${esc(portion.k)}" style="text-align:right;font-size:20px"></div>
+    </div>
+    <div class="muted" id="pm" style="margin-top:6px"></div>`;
+}
+/* Fills the portion field the cook did not type, and the portion macros, from portionBase. Never touches the field being typed. */
+function updatePortion() {
+  const g = document.getElementById('pg'), k = document.getElementById('pk'), m = document.getElementById('pm');
+  if (!g || !k || !m) return;
+  const n = portionBase, ok = !!(n && n.kcal_per_g != null);
+  g.disabled = k.disabled = !ok;
+  if (!ok) { m.textContent = 'The portion calculator needs the cooked weight.'; return; }
+  let grams;
+  if (portion.from === 'k') {
+    const kc = num(portion.k);
+    grams = kc > 0 && n.kcal_per_g > 0 ? kc / n.kcal_per_g : 0;
+    portion.g = grams > 0 ? k0(grams) : ''; g.value = portion.g;
+  } else {
+    grams = num(portion.g);
+    const pp = portionOf(n, grams);
+    portion.k = pp ? k0(pp.kcal) : ''; k.value = portion.k;
+  }
+  const pp = portionOf(n, grams);
+  m.textContent = pp ? 'Protein ' + m1(pp.protein) + ' g · Carbs ' + m1(pp.carbs) + ' g · Fat ' + m1(pp.fat) + ' g' : '';
+}
+/* Live update of the dish screen nutrition without re-rendering inputs. */
+function updateNutrition(d) {
+  const n = draftNutrition(d);
+  const el = document.getElementById('nut-sum'); if (el) el.innerHTML = nutSummary(n);
+  document.querySelectorAll('#rows .row').forEach(rowEl => { const kc = rowEl.querySelector('.kc'); if (kc) kc.textContent = rowKcal(n.items[+rowEl.dataset.i]); });
+  portionBase = n; updatePortion();
+}
+
 /* ---------- views ---------- */
 function render() {
   const v = view.name;
   if (!cfg.url || !state || v === 'setup') return renderSetup();
   if (v === 'dish') return renderDish();
   if (v === 'done') return renderDone();
+  if (v === 'portion') return renderPortion();
   renderHome();
 }
 
@@ -237,10 +358,12 @@ function renderHome() {
     <input id="f" placeholder="Search dishes" value="${esc(filter)}" autocomplete="off">
     <div style="height:10px"></div>
     ${shown.map(d => {
-      const dr = drafts[key(d.name)];
-      return `<button class="dish" data-act="open" data-dish="${esc(key(d.name))}">
+      const dr = drafts[key(d.name)], lb = d.last_batch;
+      const per = lb && lb.kcal != null && lb.cooked_g > 0 ? lb.kcal * 100 / lb.cooked_g : null;
+      return `<div class="dishrow"><button class="dish" data-act="open" data-dish="${esc(key(d.name))}">
         <span class="nm">${esc(d.name)} ${dr && dr.started ? '<span class="tag draft">in progress</span>' : ''}</span>
-        <span class="meta">${d.ingredients.length} items<br>${d.last_date ? 'last ' + esc(d.last_date) : 'not cooked yet'}</span></button>`;
+        <span class="meta">${d.ingredients.length} items<br>${d.last_date ? 'last ' + esc(d.last_date) : 'not cooked yet'}${per != null ? '<br>' + k0(per) + ' kcal/100 g' + (lb.missing && lb.missing.length ? ' (incomplete)' : '') : ''}</span></button>
+        ${per != null ? `<button class="small" data-act="portion" data-dish="${esc(key(d.name))}">Portion</button>` : ''}</div>`;
     }).join('') || '<p class="muted">No dishes match.</p>'}
     <div class="card">
       <label for="nd">Add a new dish</label>
@@ -255,6 +378,8 @@ function renderDish() {
   const d = draftFor(dish);
   const users = state.users || [];
   const c = cookedOf(d);
+  const n = draftNutrition(d);
+  portionBase = n;
   $app.innerHTML = `
     <header class="bar"><button class="ghost small" data-act="home">Back</button><h1>${esc(dish.name)}</h1></header>
     <div class="two">
@@ -265,7 +390,7 @@ function renderDish() {
     <div class="card" id="rows">
       ${d.rows.map((r, i) => `
         <div class="${rowClass(r)}" data-i="${i}">
-          <div class="nm">${esc(r.name)}<div class="sub">${crono(r.name) ? esc(crono(r.name)) + ' · ' : ''}<span class="hint">${esc(rowHint(r))}</span></div></div>
+          <div class="nm">${esc(r.name)}<div class="sub">${crono(r.name) ? esc(crono(r.name)) + ' · ' : ''}<span class="hint">${esc(rowHint(r))}</span><span class="kc">${esc(rowKcal(n.items[i]))}</span></div></div>
           <input class="amt" inputmode="decimal" autocomplete="off" aria-label="${esc(r.name)} amount" value="${esc(r.amount)}">
           <select class="unit" aria-label="${esc(r.name)} unit">${UNITS.concat(UNITS.includes(r.unit) ? [] : [r.unit]).map(u => `<option${u === r.unit ? ' selected' : ''}>${esc(u)}</option>`).join('')}</select>
           <button class="x" data-act="toggle" data-i="${i}" aria-label="${r.removed ? 'Restore' : 'Remove'} ${esc(r.name)}">${r.removed ? '↺' : '×'}</button>
@@ -290,6 +415,8 @@ function renderDish() {
         <button class="small" data-act="addpot" style="margin-top:8px">Save pot</button>
       </details>
     </div>
+    <label>Nutrition (updates as you type)</label>
+    <div class="card"><div id="nut-sum">${nutSummary(n)}</div>${portionHtml()}</div>
     <label for="d-notes">Notes</label><input id="d-notes" value="${esc(d.notes)}" autocomplete="off">
     <div class="err" id="d-err">${esc(flash)}</div>
     <div class="links">
@@ -298,12 +425,14 @@ function renderDish() {
     </div>
     <div class="savebar"><div class="in"><button class="primary" data-act="save">${confirmNoWeight ? 'No ' + esc(confirmNoWeight) + ' entered. Tap again to save anyway' : 'Save batch'}</button></div></div>`;
   flash = '';
+  updatePortion();
 }
 
 function renderDone() {
   const b = lastSaved;
   if (!b) { view = { name: 'home' }; return renderHome(); }
   const pending = queue.some(q => q.body.batch && q.body.batch.id === b.id);
+  portionBase = b.nut;
   $app.innerHTML = `
     <header class="bar"><h1>Saved</h1><button class="small" data-act="home">Dishes</button></header>
     ${pending ? '<div class="banner"><span>Saved on this phone. It will reach the sheet when you are back online.</span><button class="small" data-act="retry">Retry</button></div>' : ''}
@@ -313,6 +442,7 @@ function renderDone() {
       <label>Cooked weight</label>
       <div class="big">${b.cooked == null ? 'not entered' : fmt(b.cooked) + ' g'}</div>
     </div>
+    <div class="card">${nutSummary(b.nut)}${portionHtml()}</div>
     <div class="card">
       <table class="out">${b.lines.map(l => `<tr><td>${esc(l.crono || l.name)}${l.crono ? `<div class="sub muted">${esc(l.name)}</div>` : ''}</td>
         <td class="n">${l.change === 'omitted' ? 'none' : esc(fmt(l.amount) + ' ' + l.unit)}</td>
@@ -321,6 +451,23 @@ function renderDone() {
       <div class="muted" id="c-msg" style="margin-top:6px">${esc(flash)}</div>
     </div>`;
   flash = '';
+  updatePortion();
+}
+
+function renderPortion() {
+  const dish = dishOf(view.dish), lb = dish && dish.last_batch;
+  if (!lb || lb.kcal == null || !(lb.cooked_g > 0)) { view = { name: 'home' }; return renderHome(); }
+  const n = nutFromBatch(lb);
+  portionBase = n;
+  $app.innerHTML = `
+    <header class="bar"><button class="ghost small" data-act="home">Back</button><h1>${esc(dish.name)}</h1></header>
+    <div class="card">
+      <label>Last batch</label>
+      <div class="big">${esc(lb.date)}</div>
+      <div class="muted">Cooked weight ${esc(fmt(lb.cooked_g))} g</div>
+    </div>
+    <div class="card">${nutSummary(n)}${portionHtml()}</div>`;
+  updatePortion();
 }
 
 /* ---------- actions ---------- */
@@ -341,9 +488,9 @@ function collect(dish, d) {
   return { items, template, lines };
 }
 
-function applyTemplateLocally(dish, template, date, pot, countBatch) {
+function applyTemplateLocally(dish, template, date, pot, countBatch, lastBatch) {
   dish.ingredients = template.map(t => ({ name: t.name, amount: t.amount, unit: t.unit }));
-  if (countBatch) { dish.batches = (dish.batches || 0) + 1; if (date >= (dish.last_date || '')) { dish.last_date = date; dish.last_pot = pot || ''; } }
+  if (countBatch) { dish.batches = (dish.batches || 0) + 1; if (date >= (dish.last_date || '')) { dish.last_date = date; dish.last_pot = pot || ''; if (lastBatch) dish.last_batch = lastBatch; } }
   template.forEach(t => { if (!state.staples.some(s => key(s.name) === key(t.name))) state.staples.push({ name: t.name, cronometer_name: '', unit: t.unit }); });
 }
 
@@ -361,11 +508,13 @@ function saveBatch() {
   if (missing.length && !confirmNoWeight) { confirmNoWeight = missing.join(' or '); return renderDish(); }
   confirmNoWeight = '';
   const id = uid();
-  const batch = { id, date: d.date, dish: dish.name, cook: d.cook, pot: d.pot, tare: d.pot ? potTare(d.pot) : '', gross: num(d.gross) > 0 ? num(d.gross) : '', cooked: cooked == null ? '' : cooked, notes: d.notes, items, template };
+  const nut = draftNutrition(d);
+  const nutrition = { kcal: nut.kcal, protein: nut.protein, carbs: nut.carbs, fat: nut.fat, kcal_per_g: nut.kcal_per_g, missing: nut.missing };
+  const batch = { id, date: d.date, dish: dish.name, cook: d.cook, pot: d.pot, tare: d.pot ? potTare(d.pot) : '', gross: num(d.gross) > 0 ? num(d.gross) : '', cooked: cooked == null ? '' : cooked, notes: d.notes, items, template, nutrition };
   if (d.cook) cfg.cook = d.cook;
-  applyTemplateLocally(dish, template, d.date, d.pot, true);
+  applyTemplateLocally(dish, template, d.date, d.pot, true, { date: d.date, cooked_g: cooked, kcal: nut.kcal, protein: nut.protein, carbs: nut.carbs, fat: nut.fat, missing: nut.missing });
   delete drafts[key(dish.name)];
-  lastSaved = { id, recipe: dish.name + ' ' + d.date, cooked, lines };
+  lastSaved = { id, recipe: dish.name + ' ' + d.date, cooked, lines, nut };
   view = { name: 'done' };
   enqueue({ action: 'saveBatch', batch }, dish.name);
   render(); window.scrollTo(0, 0);
@@ -392,10 +541,11 @@ document.addEventListener('click', async ev => {
   if (!el) return;
   const act = el.dataset.act;
   if (act !== 'save') confirmNoWeight = '';
-  if (act === 'home') { view = { name: 'home' }; LS.set('kbl_drafts', drafts); render(); window.scrollTo(0, 0); refresh(); }
+  if (act === 'home') { portion = { g: '', k: '', from: 'g' }; view = { name: 'home' }; LS.set('kbl_drafts', drafts); render(); window.scrollTo(0, 0); refresh(); }
   else if (act === 'setup') { typed = null; view = { name: 'setup' }; render(); }
   else if (act === 'retry') { flush(true); }
-  else if (act === 'open') { view = { name: 'dish', dish: el.dataset.dish }; render(); window.scrollTo(0, 0); }
+  else if (act === 'open') { portion = { g: '', k: '', from: 'g' }; view = { name: 'dish', dish: el.dataset.dish }; render(); window.scrollTo(0, 0); }
+  else if (act === 'portion') { portion = { g: '', k: '', from: 'g' }; view = { name: 'portion', dish: el.dataset.dish }; render(); window.scrollTo(0, 0); }
   else if (act === 'connect') {
     const url = document.getElementById('s-url').value.trim(), token = document.getElementById('s-token').value.trim();
     const old = Object.assign({}, cfg);
@@ -446,13 +596,14 @@ document.addEventListener('click', async ev => {
     const b = lastSaved;
     const t = [b.recipe].concat(b.lines.filter(l => l.change !== 'omitted').map(l => fmt(l.amount) + ' ' + l.unit + ' ' + (l.crono || l.name)))
       .concat(b.lines.filter(l => l.change === 'omitted').map(l => 'omit: ' + (l.crono || l.name)))
-      .concat(['Cooked weight: ' + (b.cooked == null ? 'not entered' : fmt(b.cooked) + ' g')]).join('\n');
+      .concat(['Cooked weight: ' + (b.cooked == null ? 'not entered' : fmt(b.cooked) + ' g')]).concat(nutLines(b.nut)).join('\n');
     const ok = await copyText(t); document.getElementById('c-msg').textContent = ok ? 'Ingredient list copied.' : 'Copy failed.';
   }
 });
 
 document.addEventListener('input', ev => {
   const t = ev.target;
+  if (t.id === 'pg' || t.id === 'pk') { portion.from = t.id === 'pg' ? 'g' : 'k'; portion[portion.from] = t.value; updatePortion(); return; }
   if (t.id === 'f') { filter = t.value; const pos = t.selectionStart; renderHome(); const f = document.getElementById('f'); f.focus(); try { f.setSelectionRange(pos, pos); } catch (e) { /* ignore */ } return; }
   if (view.name !== 'dish') return;
   const dish = dishOf(view.dish); if (!dish) return;
@@ -465,6 +616,7 @@ document.addEventListener('input', ev => {
     r.touched = true; d.started = true;
     rowEl.className = rowClass(r);
     rowEl.querySelector('.hint').textContent = rowHint(r);
+    updateNutrition(d);
   } else if (t.id === 'd-date') { d.date = t.value; d.started = true; }
   else if (t.id === 'd-cook') { d.cook = t.value; }
   else if (t.id === 'd-notes') { d.notes = t.value; d.started = true; }
@@ -474,6 +626,7 @@ document.addEventListener('input', ev => {
     document.getElementById('gross-lbl').textContent = d.pot ? 'Full pot weight (g)' : 'Cooked weight (g)';
     const c = cookedOf(d);
     document.getElementById('cooked').textContent = c == null ? 'not entered' : fmt(c) + ' g';
+    updateNutrition(d);
   } else return;
   LS.set('kbl_drafts', drafts);
 });
