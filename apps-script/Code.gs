@@ -1,18 +1,20 @@
 /**
- * Kitchen Batch Log - Google Apps Script backend (v1.3.1)
+ * Kitchen Batch Log - Google Apps Script backend (v1.4.0)
  * Bound to a Google Sheet. Run setup() once, then deploy as a web app
  * (Execute as: Me, Who has access: Anyone). See README.md.
  */
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const USERS = ['Arun', 'Haninder'];
 
 // Nutrition columns, appended to the right of Staples and of Batches (after the entered_* columns).
 const STAPLE_NUTRITION = ['kcal_per_100g', 'protein_per_100g', 'carbs_per_100g', 'fat_per_100g', 'g_per_tbsp', 'g_per_count', 'nutrition_source'];
 const BATCH_NUTRITION = ['total_kcal', 'protein_g', 'carbs_g', 'fat_g', 'kcal_per_g', 'nutrition_missing'];
+// Product columns (1.4.0), appended to the right of the Staples nutrition columns. barcode is plain text.
+const STAPLE_PRODUCT = ['sodium_mg_per_100g', 'barcode', 'brand', 'serving_g'];
 
 const HEADERS = {
   Dishes: ['dish', 'ingredient', 'amount', 'unit'],
-  Staples: ['ingredient', 'cronometer_name', 'unit'].concat(STAPLE_NUTRITION),
+  Staples: ['ingredient', 'cronometer_name', 'unit'].concat(STAPLE_NUTRITION).concat(STAPLE_PRODUCT),
   Pots: ['pot', 'tare_g'],
   Batches: ['batch_id', 'date', 'dish', 'recipe_name', 'cook', 'pot', 'tare_g', 'gross_g', 'cooked_g', 'notes', 'saved_at'],
   BatchItems: ['batch_id', 'date', 'dish', 'ingredient', 'cronometer_name', 'amount', 'unit', 'prev_amount', 'change'],
@@ -212,6 +214,18 @@ function ensureColumns_(name, cols) {
   return add.length;
 }
 
+// Barcode cell -> list of codes (digits only). A cell may hold several codes separated by commas.
+function barcodes_(v) {
+  return String(v == null ? '' : v).split(',').map(function (c) { return c.replace(/\D/g, ''); }).filter(String);
+}
+
+// Same canonical form as normalizeBarcode() in the app: digits, left-padded to 13, so UPC-A and EAN-13 match. null below 8 digits.
+function canonBarcode_(v) {
+  const d = String(v == null ? '' : v).replace(/\D/g, '');
+  if (d.length < 8) return null;
+  return d.length < 13 ? ('0000000000000' + d).slice(-13) : d;
+}
+
 function date_(v) {
   if (v instanceof Date) return Utilities.formatDate(v, ss_().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
   return String(v == null ? '' : v).slice(0, 10);
@@ -303,7 +317,9 @@ function getState_() {
       return {
         name: String(s.ingredient).trim(), cronometer_name: String(s.cronometer_name || ''), unit: String(s.unit || 'g'),
         kcal: num_(s.kcal_per_100g), protein: num_(s.protein_per_100g), carbs: num_(s.carbs_per_100g), fat: num_(s.fat_per_100g),
-        g_per_tbsp: num_(s.g_per_tbsp), g_per_count: num_(s.g_per_count)
+        g_per_tbsp: num_(s.g_per_tbsp), g_per_count: num_(s.g_per_count),
+        sodium: num_(s.sodium_mg_per_100g), barcodes: barcodes_(s.barcode), brand: String(s.brand == null ? '' : s.brand), serving_g: num_(s.serving_g),
+        source: String(s.nutrition_source == null ? '' : s.nutrition_source)
       };
     });
   const users = String(config_().users || USERS.join(',')).split(',').map(function (u) { return u.trim(); }).filter(String);
@@ -430,6 +446,75 @@ function saveDish_(d) {
   return { ok: true };
 }
 
+/**
+ * Upserts a Staples row by ingredient name (case-insensitive). Header-driven; only the cells named below are written.
+ * Convention: a field that is missing, null or '' leaves the cell as it is. To blank a cell, list the field name in
+ * p.clear (for example clear: ['g_per_tbsp']). barcode is merged into the cell's comma list, never replaced.
+ */
+function saveProduct_(p) {
+  const name = String(p.name || '').trim();
+  if (!name) throw new Error('Product needs a name.');
+  const NUMERIC = ['serving_g', 'kcal_per_100g', 'protein_per_100g', 'carbs_per_100g', 'fat_per_100g', 'sodium_mg_per_100g', 'g_per_tbsp', 'g_per_count'];
+  const TEXT = ['brand', 'unit', 'nutrition_source'];
+  const s = sheet_('Staples');
+  const v = s.getDataRange().getValues();
+  const head = v[0].map(String);
+  const col = {};
+  head.forEach(function (h, j) { if (!(h in col)) col[h] = j; });
+  const need = ['ingredient', 'unit', 'barcode'].concat(NUMERIC).concat(TEXT);
+  const absent = need.filter(function (h) { return !(h in col); });
+  if (absent.length) throw new Error('Staples is missing columns ' + absent.join(', ') + '. Run addProductColumns() in the script editor.');
+
+  const code = String(p.barcode == null ? '' : p.barcode).replace(/\D/g, '');
+  if (code && !canonBarcode_(code)) throw new Error('Barcode ' + code + ' is too short (8 digits or more).');
+  let at = -1;
+  for (let i = 1; i < v.length; i++) { if (key_(v[i][col.ingredient]) === key_(name)) { at = i; break; } }
+  if (code) {
+    for (let i = 1; i < v.length; i++) {
+      if (i === at) continue;
+      const hit = barcodes_(v[i][col.barcode]).some(function (c) { return canonBarcode_(c) === canonBarcode_(code); });
+      if (hit) throw new Error('Barcode ' + code + ' already belongs to "' + String(v[i][col.ingredient]).trim() + '".');
+    }
+  }
+
+  const set = {};
+  const clear = Array.isArray(p.clear) ? p.clear.map(String) : [];
+  NUMERIC.forEach(function (f) {
+    if (clear.indexOf(f) >= 0) { set[f] = ''; return; }
+    if (p[f] === undefined || p[f] === null || p[f] === '') return;
+    const n = num_(p[f]);
+    if (n === null || n < 0) throw new Error(f + ' must be a number of 0 or more.');
+    set[f] = n;
+  });
+  TEXT.forEach(function (f) {
+    if (clear.indexOf(f) >= 0) { set[f] = ''; return; }
+    if (p[f] === undefined || p[f] === null || String(p[f]).trim() === '') return;
+    set[f] = String(p[f]).trim();
+  });
+  const codes = at > 0 ? barcodes_(v[at][col.barcode]) : [];
+  if (clear.indexOf('barcode') >= 0) codes.length = 0;
+  if (code && !codes.some(function (c) { return canonBarcode_(c) === canonBarcode_(code); })) codes.push(code);
+  const codeCell = codes.join(',');
+  const bcCol = col.barcode + 1;
+
+  if (at < 0) {
+    const row = head.map(function () { return ''; });
+    row[col.ingredient] = name;
+    if (!set.unit) set.unit = 'g';
+    Object.keys(set).forEach(function (f) { row[col[f]] = set[f]; });
+    row[col.barcode] = codeCell;
+    const r = s.getLastRow() + 1;
+    s.getRange(r, bcCol, 1, 1).setNumberFormat('@');
+    s.getRange(r, 1, 1, row.length).setValues([row]);
+    return { ok: true, created: true };
+  }
+  Object.keys(set).forEach(function (f) { s.getRange(at + 1, col[f] + 1, 1, 1).setValue(set[f]); });
+  if (codeCell !== barcodes_(v[at][col.barcode]).join(',') || typeof v[at][col.barcode] === 'number') {
+    s.getRange(at + 1, bcCol, 1, 1).setNumberFormat('@').setValue(codeCell);
+  }
+  return { ok: true, created: false };
+}
+
 function addPot_(p) {
   const name = String(p.name || '').trim();
   const tare = num_(p.tare);
@@ -465,6 +550,7 @@ function doPost(e) {
     if (body.action === 'saveBatch') res = saveBatch_(body.batch || {});
     else if (body.action === 'saveDish') res = saveDish_(body);
     else if (body.action === 'addPot') res = addPot_(body);
+    else if (body.action === 'saveProduct') res = saveProduct_(body.product || {});
     else throw new Error('Unknown action: ' + body.action);
     res.version = VERSION;
     res.state = getState_();
@@ -511,6 +597,7 @@ function setup() {
     });
     rows.sort(function (a, b) { return a[0].toLowerCase() < b[0].toLowerCase() ? -1 : 1; });
     append_('Staples', rows);
+    barcodeColumnAsText_();
   }
   const cfg = config_();
   const add = [];
@@ -605,4 +692,21 @@ function addNutritionColumns() {
   append_('Staples', add);
   Logger.log('Columns added: Staples ' + colsStaples + ', Batches ' + colsBatches + '. Staples rows filled from SEED_NUTRITION: ' + filled +
     '. Ingredients appended to Staples: ' + add.length + '.');
+}
+
+// Sets the whole Staples barcode column to plain text so codes keep their leading zeros.
+function barcodeColumnAsText_() {
+  const s = sheet_('Staples');
+  const head = s.getRange(1, 1, 1, s.getLastColumn()).getValues()[0].map(String);
+  const c = head.indexOf('barcode');
+  if (c < 0) return false;
+  s.getRange(1, c + 1, s.getMaxRows(), 1).setNumberFormat('@');
+  return true;
+}
+
+/** 1.4.0: adds sodium_mg_per_100g, barcode, brand, serving_g to the right of Staples and formats barcode as plain text. Safe to run again. */
+function addProductColumns() {
+  const added = ensureColumns_('Staples', STAPLE_PRODUCT);
+  const fmt = barcodeColumnAsText_();
+  Logger.log('Staples product columns added: ' + added + ' (' + STAPLE_PRODUCT.join(', ') + ' checked). Barcode column set to plain text: ' + (fmt ? 'yes' : 'no') + '.');
 }
