@@ -1,6 +1,6 @@
 # Kitchen Batch Log
 
-A small PWA for recording ingredient weights each time a dish is cooked. Data is stored in a Google Sheet through an Apps Script web app. Version 1.3.0.
+A small PWA for recording ingredient weights each time a dish is cooked. Data is stored in a Google Sheet through an Apps Script web app. Version 1.3.1.
 
 - `pwa/` static app (index.html, manifest, service worker, icons). Host on GitHub Pages.
 - `apps-script/Code.gs` backend, pasted into the sheet's script editor.
@@ -38,7 +38,9 @@ Repo Settings > Pages > Deploy from branch `main`, folder `/ (root)`. The app is
 
 ## Using it
 
-- Tap a dish. Amounts are pre-filled from the last batch. Change what differs. 0 or blank skips an ingredient for this batch only; the x removes it from the dish.
+- Tap a dish. If it has been cooked before, a "Last batch" card at the top shows what was saved: date, cook, pot, cooked weight, calories and macros, and a portion calculator. "waiting to sync" means it is still only on this phone.
+- The form below it, headed "New batch", always starts a new entry; an empty cooked weight there does not mean the last batch was lost. Saving a second batch for the same dish and date asks for a second tap first.
+- Amounts are pre-filled from the last batch. Change what differs. 0 or blank skips an ingredient for this batch only; the x removes it from the dish.
 - After cooking, pick the pot and enter the full pot weight. The draft stays on the phone between weighing and saving.
 - Save. The result screen shows the recipe name (`Dish YYYY-MM-DD`), each ingredient with what changed since the last batch, and the cooked weight, ready to enter in Cronometer.
 - Saves made offline are queued and sent when the phone is back online.
@@ -81,6 +83,14 @@ Unit conversion:
 - Each saved batch stores `total_kcal`, `protein_g`, `carbs_g`, `fat_g`, `kcal_per_g` and `nutrition_missing` in `Batches`. Changing `Staples` later does not change batches already saved.
 
 Example (seed values): Toor dal 100 g, Olive oil 1 Tbsp, Tomato 200 g, Salt 5 g, cooked weight 800 g gives 498 kcal, protein 23.5 g, carbs 70.6 g, fat 15.4 g, 0.62 kcal per g; a 300 g portion is 187 kcal.
+
+## Upgrading an existing sheet to 1.3.1
+
+1. Paste the new `Code.gs` into the script editor and save. No function needs to be run.
+2. Deploy > Manage deployments > edit (pencil) > Version: New version > Deploy.
+3. Open the app once on each phone while online. If it still shows the old dish screen, close the app fully and open it again.
+
+Batches saved before 1.3.0 have no stored calories. For those, the app calculates them from the batch's ingredients in `BatchItems` and the current `Staples` values, and labels them "calculated from current values". Stored values are always used when present.
 
 ## Upgrading an existing sheet to 1.3.0
 

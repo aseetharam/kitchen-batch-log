@@ -80,7 +80,7 @@ table.out td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-
 <div id="app"></div>
 <script>
 'use strict';
-/* Kitchen Batch Log v1.3.0. Static PWA; data lives in a Google Sheet behind an Apps Script web app. */
+/* Kitchen Batch Log v1.3.1. Static PWA; data lives in a Google Sheet behind an Apps Script web app. */
 const UNITS = ['g', 'ml', 'Tbsp', 'tsp', 'cup', 'pack', 'count', 'can'];
 const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -91,8 +91,10 @@ let state = LS.get('kbl_state', null);
 let drafts = LS.get('kbl_drafts', {});
 let queue = LS.get('kbl_queue', []);
 let view = { name: 'home' };
-let busy = false, flash = '', lastSaved = null, filter = '', confirmNoWeight = '', typed = null;
-let portion = { g: '', k: '', from: 'g' }, portionBase = null; /* portion calculator: not saved anywhere */
+let busy = false, flash = '', lastSaved = null, filter = '', confirmNoWeight = '', typed = null; /* confirmNoWeight: full text of the pending save confirmation */
+/* Portion calculators, keyed by id: 'p' (this batch, Saved, Portion view) and 'l' (last batch card). Not saved anywhere. */
+let portion = {}, portionBase = {};
+const pst = id => portion[id] || (portion[id] = { g: '', k: '', from: 'g' });
 
 const $app = document.getElementById('app');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -150,6 +152,13 @@ function portionOf(n, grams) {
   if (!n || !n.per100 || !(grams > 0)) return null;
   const f = grams / 100, m = v => (v == null ? null : v * f);
   return { grams, kcal: m(n.per100.kcal), protein: m(n.per100.protein), carbs: m(n.per100.carbs), fat: m(n.per100.fat) };
+}
+/* Nutrition of a saved batch: stored values when present, else calculated from its ingredient lines and the current staples. */
+function lastBatchNutrition(lb, staples) {
+  if (!lb) return null;
+  if (lb.kcal != null) return Object.assign(withPerGram({ kcal: lb.kcal, protein: lb.protein, carbs: lb.carbs, fat: lb.fat }, lb.cooked_g, lb.missing || []), { calculated: false });
+  if (!lb.lines || !lb.lines.length) return null;
+  return Object.assign(computeNutrition(lb.lines, staples, lb.cooked_g), { calculated: true });
 }
 /* ---------- end nutrition ---------- */
 
@@ -257,12 +266,13 @@ const k0 = v => (v == null ? '' : String(Math.round(v)));
 const m1 = v => (v == null ? '' : (Math.round(v * 10) / 10).toFixed(1));
 const g2 = v => (v == null ? '' : v.toFixed(2));
 const draftNutrition = d => computeNutrition(d.rows, state.staples || [], cookedOf(d));
-const nutFromBatch = lb => withPerGram({ kcal: lb.kcal, protein: lb.protein, carbs: lb.carbs, fat: lb.fat }, lb.cooked_g, lb.missing || []);
+const nutOfLast = lb => lastBatchNutrition(lb, state.staples || []);
+const pendingFor = (dishName, date) => queue.some(q => q.body.action === 'saveBatch' && q.body.batch && key(q.body.batch.dish) === key(dishName) && q.body.batch.date === date);
 function rowKcal(it) {
   if (!it || it.ignored) return '';
   return it.kcal == null ? ' · no calorie data' : ' · ' + k0(it.kcal) + ' kcal';
 }
-function nutSummary(n) {
+function nutSummary(n, noWeight) {
   if (!n) return '';
   if (n.counted === 0 && !n.missing.length) return '<p class="muted" style="margin:0">Enter ingredient amounts to see calories.</p>';
   const p = n.per100, inc = n.missing.length > 0;
@@ -275,7 +285,7 @@ function nutSummary(n) {
       ${line('Carbs (g)', m1(n.carbs), p && m1(p.carbs))}
       ${line('Fat (g)', m1(n.fat), p && m1(p.fat))}
     </table>
-    ${p ? `<p style="margin:10px 0 0">kcal per g: <span class="big">${g2(n.kcal_per_g)}</span></p>` : '<p class="muted" style="margin:10px 0 0">Per 100 g and kcal per g need the cooked weight.</p>'}`;
+    ${p ? `<p style="margin:10px 0 0">kcal per g: <span class="big">${g2(n.kcal_per_g)}</span></p>` : `<p class="muted" style="margin:10px 0 0">${esc(noWeight || 'Per 100 g and kcal per g need the cooked weight.')}</p>`}`;
 }
 function nutLines(n) {
   if (!n) return [];
@@ -283,21 +293,22 @@ function nutLines(n) {
   if (n.per100) out.push('Per 100 g cooked: ' + k0(n.per100.kcal) + ' kcal, protein ' + m1(n.per100.protein) + ' g, carbs ' + m1(n.per100.carbs) + ' g, fat ' + m1(n.per100.fat) + ' g', 'kcal per g: ' + g2(n.kcal_per_g));
   return out;
 }
-function portionHtml() {
+function portionHtml(id = 'p') {
+  const ps = pst(id);
   return `<label>Portion (not saved)</label>
     <div class="two">
-      <div><label for="pg">Grams</label><input id="pg" class="amt" inputmode="decimal" autocomplete="off" value="${esc(portion.g)}" style="text-align:right;font-size:20px"></div>
-      <div><label for="pk">kcal</label><input id="pk" class="amt" inputmode="decimal" autocomplete="off" value="${esc(portion.k)}" style="text-align:right;font-size:20px"></div>
+      <div><label for="${id}g">Grams</label><input id="${id}g" class="amt" inputmode="decimal" autocomplete="off" value="${esc(ps.g)}" style="text-align:right;font-size:20px"></div>
+      <div><label for="${id}k">kcal</label><input id="${id}k" class="amt" inputmode="decimal" autocomplete="off" value="${esc(ps.k)}" style="text-align:right;font-size:20px"></div>
     </div>
-    <div class="muted" id="pm" style="margin-top:6px"></div>`;
+    <div class="muted" id="${id}m" style="margin-top:6px"></div>`;
 }
-/* Fills the portion field the cook did not type, and the portion macros, from portionBase. Never touches the field being typed. */
-function updatePortion() {
-  const g = document.getElementById('pg'), k = document.getElementById('pk'), m = document.getElementById('pm');
+/* Fills the portion field the cook did not type, and the portion macros, from portionBase[id]. Never touches the field being typed. */
+function updatePortion(id = 'p') {
+  const g = document.getElementById(id + 'g'), k = document.getElementById(id + 'k'), m = document.getElementById(id + 'm');
   if (!g || !k || !m) return;
-  const n = portionBase, ok = !!(n && n.kcal_per_g != null);
+  const n = portionBase[id], ok = !!(n && n.kcal_per_g != null), portion = pst(id);
   g.disabled = k.disabled = !ok;
-  if (!ok) { m.textContent = 'The portion calculator needs the cooked weight.'; return; }
+  if (!ok) { m.textContent = id === 'l' ? 'Not available: this batch was saved without a cooked weight.' : 'The portion calculator needs the cooked weight.'; return; }
   let grams;
   if (portion.from === 'k') {
     const kc = num(portion.k);
@@ -316,7 +327,24 @@ function updateNutrition(d) {
   const n = draftNutrition(d);
   const el = document.getElementById('nut-sum'); if (el) el.innerHTML = nutSummary(n);
   document.querySelectorAll('#rows .row').forEach(rowEl => { const kc = rowEl.querySelector('.kc'); if (kc) kc.textContent = rowKcal(n.items[+rowEl.dataset.i]); });
-  portionBase = n; updatePortion();
+  portionBase.p = n; updatePortion('p');
+}
+/* Last batch card on the dish screen: what was saved, so a saved batch never looks unsaved. */
+function lastBatchCard(dish) {
+  const lb = dish.last_batch;
+  if (!lb) return '';
+  const n = nutOfLast(lb);
+  portionBase.l = n;
+  const facts = [lb.cook ? 'Cook ' + lb.cook : '', lb.pot ? 'Pot ' + lb.pot : ''].filter(Boolean).join(' · ');
+  return `<label>Last batch</label>
+    <div class="card">
+      <div class="copyline"><span class="v">${esc(lb.date)}</span>${pendingFor(dish.name, lb.date) ? '<span class="tag draft">waiting to sync</span>' : '<span class="tag same">saved</span>'}</div>
+      ${facts ? `<div class="muted">${esc(facts)}</div>` : ''}
+      <p style="margin:8px 0 0">Cooked food: <span class="big">${lb.cooked_g > 0 ? esc(fmt(lb.cooked_g)) + ' g' : 'not entered'}</span></p>
+      ${n ? `${n.calculated ? '<p class="muted" style="margin:8px 0">Nutrition calculated from current values (this batch was saved without it).</p>' : '<div style="height:8px"></div>'}
+        ${nutSummary(n, 'Per 100 g and kcal per g are not available: this batch was saved without a cooked weight.')}${portionHtml('l')}`
+        : '<p class="muted" style="margin:8px 0 0">No nutrition for this batch.</p>'}
+    </div>`;
 }
 
 /* ---------- views ---------- */
@@ -358,11 +386,11 @@ function renderHome() {
     <input id="f" placeholder="Search dishes" value="${esc(filter)}" autocomplete="off">
     <div style="height:10px"></div>
     ${shown.map(d => {
-      const dr = drafts[key(d.name)], lb = d.last_batch;
-      const per = lb && lb.kcal != null && lb.cooked_g > 0 ? lb.kcal * 100 / lb.cooked_g : null;
+      const dr = drafts[key(d.name)], lb = d.last_batch, ln = nutOfLast(lb);
+      const per = ln && ln.per100 && ln.counted !== 0 ? ln.per100.kcal : null;
       return `<div class="dishrow"><button class="dish" data-act="open" data-dish="${esc(key(d.name))}">
         <span class="nm">${esc(d.name)} ${dr && dr.started ? '<span class="tag draft">in progress</span>' : ''}</span>
-        <span class="meta">${d.ingredients.length} items<br>${d.last_date ? 'last ' + esc(d.last_date) : 'not cooked yet'}${per != null ? '<br>' + k0(per) + ' kcal/100 g' + (lb.missing && lb.missing.length ? ' (incomplete)' : '') : ''}</span></button>
+        <span class="meta">${d.ingredients.length} items<br>${d.last_date ? 'last ' + esc(d.last_date) : 'not cooked yet'}${per != null ? '<br>' + k0(per) + ' kcal/100 g' + (ln.missing.length ? ' (incomplete)' : '') : ''}</span></button>
         ${per != null ? `<button class="small" data-act="portion" data-dish="${esc(key(d.name))}">Portion</button>` : ''}</div>`;
     }).join('') || '<p class="muted">No dishes match.</p>'}
     <div class="card">
@@ -379,9 +407,13 @@ function renderDish() {
   const users = state.users || [];
   const c = cookedOf(d);
   const n = draftNutrition(d);
-  portionBase = n;
+  portionBase.p = n;
+  const last = lastBatchCard(dish);
   $app.innerHTML = `
     <header class="bar"><button class="ghost small" data-act="home">Back</button><h1>${esc(dish.name)}</h1></header>
+    ${last}
+    <div style="font-weight:600;font-size:18px;margin:${last ? '16px' : '0'} 0 2px">New batch</div>
+    ${last ? '<div class="muted">Saving creates a new entry. The last batch is shown above.</div>' : ''}
     <div class="two">
       <div><label for="d-date">Date</label><input id="d-date" type="date" value="${esc(d.date)}"></div>
       <div><label for="d-cook">Cook</label><select id="d-cook"><option value=""></option>${users.map(u => `<option${u === d.cook ? ' selected' : ''}>${esc(u)}</option>`).join('')}</select></div>
@@ -423,16 +455,16 @@ function renderDish() {
       <button class="small" data-act="template">Save amounts as template only</button>
       <button class="small" data-act="discard">Discard changes</button>
     </div>
-    <div class="savebar"><div class="in"><button class="primary" data-act="save">${confirmNoWeight ? 'No ' + esc(confirmNoWeight) + ' entered. Tap again to save anyway' : 'Save batch'}</button></div></div>`;
+    <div class="savebar"><div class="in"><button class="primary" data-act="save">${confirmNoWeight ? esc(confirmNoWeight) : 'Save batch'}</button></div></div>`;
   flash = '';
-  updatePortion();
+  updatePortion('p'); updatePortion('l');
 }
 
 function renderDone() {
   const b = lastSaved;
   if (!b) { view = { name: 'home' }; return renderHome(); }
   const pending = queue.some(q => q.body.batch && q.body.batch.id === b.id);
-  portionBase = b.nut;
+  portionBase.p = b.nut;
   $app.innerHTML = `
     <header class="bar"><h1>Saved</h1><button class="small" data-act="home">Dishes</button></header>
     ${pending ? '<div class="banner"><span>Saved on this phone. It will reach the sheet when you are back online.</span><button class="small" data-act="retry">Retry</button></div>' : ''}
@@ -455,16 +487,16 @@ function renderDone() {
 }
 
 function renderPortion() {
-  const dish = dishOf(view.dish), lb = dish && dish.last_batch;
-  if (!lb || lb.kcal == null || !(lb.cooked_g > 0)) { view = { name: 'home' }; return renderHome(); }
-  const n = nutFromBatch(lb);
-  portionBase = n;
+  const dish = dishOf(view.dish), lb = dish && dish.last_batch, n = nutOfLast(lb);
+  if (!n || !n.per100) { view = { name: 'home' }; return renderHome(); }
+  portionBase.p = n;
   $app.innerHTML = `
     <header class="bar"><button class="ghost small" data-act="home">Back</button><h1>${esc(dish.name)}</h1></header>
     <div class="card">
       <label>Last batch</label>
       <div class="big">${esc(lb.date)}</div>
       <div class="muted">Cooked weight ${esc(fmt(lb.cooked_g))} g</div>
+      ${n.calculated ? '<div class="muted">Nutrition calculated from current values (this batch was saved without it).</div>' : ''}
     </div>
     <div class="card">${nutSummary(n)}${portionHtml()}</div>`;
   updatePortion();
@@ -490,7 +522,7 @@ function collect(dish, d) {
 
 function applyTemplateLocally(dish, template, date, pot, countBatch, lastBatch) {
   dish.ingredients = template.map(t => ({ name: t.name, amount: t.amount, unit: t.unit }));
-  if (countBatch) { dish.batches = (dish.batches || 0) + 1; if (date >= (dish.last_date || '')) { dish.last_date = date; dish.last_pot = pot || ''; if (lastBatch) dish.last_batch = lastBatch; } }
+  if (countBatch) { dish.batches = (dish.batches || 0) + 1; dish.batch_dates = (dish.batch_dates || []).concat([date]); if (date >= (dish.last_date || '')) { dish.last_date = date; dish.last_pot = pot || ''; if (lastBatch) dish.last_batch = lastBatch; } }
   template.forEach(t => { if (!state.staples.some(s => key(s.name) === key(t.name))) state.staples.push({ name: t.name, cronometer_name: '', unit: t.unit }); });
 }
 
@@ -505,14 +537,19 @@ function saveBatch() {
   const salt = d.rows.find(r => !r.removed && key(r.name) === 'salt');
   if (salt && String(salt.amount).trim() === '') missing.push('salt');
   if (cooked == null) missing.push('cooked weight');
-  if (missing.length && !confirmNoWeight) { confirmNoWeight = missing.join(' or '); return renderDish(); }
+  const dup = (dish.batch_dates || []).includes(d.date) || (dish.last_batch && dish.last_batch.date === d.date) || pendingFor(dish.name, d.date);
+  if ((dup || missing.length) && !confirmNoWeight) {
+    confirmNoWeight = [dup ? 'A batch for this dish and date is already saved.' : '', missing.length ? 'No ' + missing.join(' or ') + ' entered.' : '']
+      .filter(Boolean).join(' ') + (dup ? ' Tap again to save another.' : ' Tap again to save anyway.');
+    return renderDish();
+  }
   confirmNoWeight = '';
   const id = uid();
   const nut = draftNutrition(d);
   const nutrition = { kcal: nut.kcal, protein: nut.protein, carbs: nut.carbs, fat: nut.fat, kcal_per_g: nut.kcal_per_g, missing: nut.missing };
   const batch = { id, date: d.date, dish: dish.name, cook: d.cook, pot: d.pot, tare: d.pot ? potTare(d.pot) : '', gross: num(d.gross) > 0 ? num(d.gross) : '', cooked: cooked == null ? '' : cooked, notes: d.notes, items, template, nutrition };
   if (d.cook) cfg.cook = d.cook;
-  applyTemplateLocally(dish, template, d.date, d.pot, true, { date: d.date, cooked_g: cooked, kcal: nut.kcal, protein: nut.protein, carbs: nut.carbs, fat: nut.fat, missing: nut.missing });
+  applyTemplateLocally(dish, template, d.date, d.pot, true, { batch_id: id, date: d.date, cook: d.cook || '', pot: d.pot || '', cooked_g: cooked, kcal: nut.kcal, protein: nut.protein, carbs: nut.carbs, fat: nut.fat, missing: nut.missing, lines: items.map(it => ({ name: it.name, amount: it.amount, unit: it.unit })) });
   delete drafts[key(dish.name)];
   lastSaved = { id, recipe: dish.name + ' ' + d.date, cooked, lines, nut };
   view = { name: 'done' };
@@ -541,11 +578,11 @@ document.addEventListener('click', async ev => {
   if (!el) return;
   const act = el.dataset.act;
   if (act !== 'save') confirmNoWeight = '';
-  if (act === 'home') { portion = { g: '', k: '', from: 'g' }; view = { name: 'home' }; LS.set('kbl_drafts', drafts); render(); window.scrollTo(0, 0); refresh(); }
+  if (act === 'home') { portion = {}; view = { name: 'home' }; LS.set('kbl_drafts', drafts); render(); window.scrollTo(0, 0); refresh(); }
   else if (act === 'setup') { typed = null; view = { name: 'setup' }; render(); }
   else if (act === 'retry') { flush(true); }
-  else if (act === 'open') { portion = { g: '', k: '', from: 'g' }; view = { name: 'dish', dish: el.dataset.dish }; render(); window.scrollTo(0, 0); }
-  else if (act === 'portion') { portion = { g: '', k: '', from: 'g' }; view = { name: 'portion', dish: el.dataset.dish }; render(); window.scrollTo(0, 0); }
+  else if (act === 'open') { portion = {}; view = { name: 'dish', dish: el.dataset.dish }; render(); window.scrollTo(0, 0); }
+  else if (act === 'portion') { portion = {}; view = { name: 'portion', dish: el.dataset.dish }; render(); window.scrollTo(0, 0); }
   else if (act === 'connect') {
     const url = document.getElementById('s-url').value.trim(), token = document.getElementById('s-token').value.trim();
     const old = Object.assign({}, cfg);
@@ -603,7 +640,8 @@ document.addEventListener('click', async ev => {
 
 document.addEventListener('input', ev => {
   const t = ev.target;
-  if (t.id === 'pg' || t.id === 'pk') { portion.from = t.id === 'pg' ? 'g' : 'k'; portion[portion.from] = t.value; updatePortion(); return; }
+  const pc = /^([pl])([gk])$/.exec(t.id);
+  if (pc) { const ps = pst(pc[1]); ps.from = pc[2]; ps[pc[2]] = t.value; updatePortion(pc[1]); return; }
   if (t.id === 'f') { filter = t.value; const pos = t.selectionStart; renderHome(); const f = document.getElementById('f'); f.focus(); try { f.setSelectionRange(pos, pos); } catch (e) { /* ignore */ } return; }
   if (view.name !== 'dish') return;
   const dish = dishOf(view.dish); if (!dish) return;
@@ -617,7 +655,10 @@ document.addEventListener('input', ev => {
     rowEl.className = rowClass(r);
     rowEl.querySelector('.hint').textContent = rowHint(r);
     updateNutrition(d);
-  } else if (t.id === 'd-date') { d.date = t.value; d.started = true; }
+  } else if (t.id === 'd-date') {
+    d.date = t.value; d.started = true;
+    if (confirmNoWeight) { confirmNoWeight = ''; document.querySelector('[data-act="save"]').textContent = 'Save batch'; } /* re-check duplicates for the new date */
+  }
   else if (t.id === 'd-cook') { d.cook = t.value; }
   else if (t.id === 'd-notes') { d.notes = t.value; d.started = true; }
   else if (t.id === 'd-pot' || t.id === 'd-gross') {

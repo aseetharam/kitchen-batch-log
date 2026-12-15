@@ -1,9 +1,9 @@
 /**
- * Kitchen Batch Log - Google Apps Script backend (v1.3.0)
+ * Kitchen Batch Log - Google Apps Script backend (v1.3.1)
  * Bound to a Google Sheet. Run setup() once, then deploy as a web app
  * (Execute as: Me, Who has access: Anyone). See README.md.
  */
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const USERS = ['Arun', 'Haninder'];
 
 // Nutrition columns, appended to the right of Staples and of Batches (after the entered_* columns).
@@ -266,7 +266,7 @@ function getState_() {
     const k = key_(name);
     if (!(k in idx)) {
       idx[k] = dishes.length;
-      dishes.push({ name: name, ingredients: [], last_date: '', last_pot: '', batches: 0, last_batch: null });
+      dishes.push({ name: name, ingredients: [], last_date: '', last_pot: '', batches: 0, batch_dates: [], last_batch: null });
     }
     const ing = String(r.ingredient == null ? '' : r.ingredient).trim();
     if (ing) dishes[idx[k]].ingredients.push({ name: ing, amount: num_(r.amount) || 0, unit: String(r.unit || 'g') });
@@ -277,13 +277,24 @@ function getState_() {
     const d = dishes[idx[k]];
     const dt = date_(b.date);
     d.batches++;
+    if (d.batch_dates.indexOf(dt) < 0) d.batch_dates.push(dt);
     if (dt >= d.last_date) {
       d.last_date = dt; d.last_pot = String(b.pot || '');
       d.last_batch = {
-        date: dt, cooked_g: num_(b.cooked_g), kcal: num_(b.total_kcal), protein: num_(b.protein_g), carbs: num_(b.carbs_g), fat: num_(b.fat_g),
-        missing: String(b.nutrition_missing == null ? '' : b.nutrition_missing).split(',').map(function (m) { return m.trim(); }).filter(String)
+        batch_id: String(b.batch_id), date: dt, cook: String(b.cook || ''), pot: String(b.pot || ''),
+        cooked_g: num_(b.cooked_g), kcal: num_(b.total_kcal), protein: num_(b.protein_g), carbs: num_(b.carbs_g), fat: num_(b.fat_g),
+        missing: String(b.nutrition_missing == null ? '' : b.nutrition_missing).split(',').map(function (m) { return m.trim(); }).filter(String),
+        lines: []
       };
     }
+  });
+  // Ingredient lines of each last batch, so the app can calculate nutrition for batches saved before 1.3.0.
+  const lastById = {};
+  dishes.forEach(function (d) { if (d.last_batch) lastById[d.last_batch.batch_id] = d.last_batch; });
+  rows_('BatchItems').forEach(function (r) {
+    const lb = lastById[String(r.batch_id)];
+    if (!lb || String(r.change) === 'omitted') return;
+    lb.lines.push({ name: String(r.ingredient == null ? '' : r.ingredient).trim(), amount: num_(r.amount) || 0, unit: String(r.unit || 'g') });
   });
   const pots = rows_('Pots').filter(function (p) { return String(p.pot || '').trim(); })
     .map(function (p) { return { name: String(p.pot).trim(), tare: num_(p.tare_g) || 0 }; });

@@ -10,7 +10,7 @@ const html = fs.readFileSync(path.join(root, 'pwa/index.html'), 'utf8');
 const start = html.indexOf('/* ---------- nutrition (pure');
 const end = html.indexOf('/* ---------- end nutrition ---------- */');
 assert(start > 0 && end > start, 'nutrition block markers not found in index.html');
-const { computeNutrition, portionOf } = new Function(html.slice(start, end) + '\nreturn { computeNutrition, portionOf };')();
+const { computeNutrition, portionOf, lastBatchNutrition } = new Function(html.slice(start, end) + '\nreturn { computeNutrition, portionOf, lastBatchNutrition };')();
 
 const gs = fs.readFileSync(path.join(root, 'apps-script/Code.gs'), 'utf8');
 const SEED = new Function(gs + '\nreturn SEED_NUTRITION;')();
@@ -113,6 +113,55 @@ test('missing or non-positive cooked weight: per-gram values null, totals still 
     assert.strictEqual(r1(res.protein), 21.7);
     assert.strictEqual(portionOf(res, 300), null);
   });
+});
+
+const refLines = [
+  { name: 'Toor dal', amount: 100, unit: 'g' },
+  { name: 'Olive oil', amount: 1, unit: 'Tbsp' },
+  { name: 'Tomato', amount: 200, unit: 'g' },
+  { name: 'Salt', amount: 5, unit: 'g' }
+];
+
+test('last batch without stored kcal: calculated from its lines and current staples', () => {
+  const lb = { date: '2026-12-01', cooked_g: 800, kcal: null, protein: null, carbs: null, fat: null, missing: [], lines: refLines };
+  const res = lastBatchNutrition(lb, staples);
+  assert.strictEqual(res.calculated, true);
+  assert.strictEqual(r1(res.kcal), 498.3);
+  assert.strictEqual(r3(res.kcal_per_g), 0.623);
+  assert.strictEqual(r1(portionOf(res, 300).kcal), 186.9);
+  assert.deepStrictEqual(res.missing, []);
+});
+
+test('last batch with stored kcal: stored values used unchanged, lines ignored', () => {
+  const lb = { date: '2026-12-01', cooked_g: 1000, kcal: 700, protein: 30, carbs: 90, fat: 20, missing: ['Chipotle sauce'], lines: refLines };
+  const res = lastBatchNutrition(lb, staples);
+  assert.strictEqual(res.calculated, false);
+  assert.strictEqual(res.kcal, 700);
+  assert.strictEqual(res.protein, 30);
+  assert.strictEqual(res.carbs, 90);
+  assert.strictEqual(res.fat, 20);
+  assert.strictEqual(res.kcal_per_g, 0.7);
+  assert.strictEqual(res.per100.kcal, 70);
+  assert.deepStrictEqual(res.missing, ['Chipotle sauce']);
+});
+
+test('last batch with stored kcal 0 is still stored (0 is a value)', () => {
+  const res = lastBatchNutrition({ cooked_g: 500, kcal: 0, protein: 0, carbs: 0, fat: 0, missing: [], lines: refLines }, staples);
+  assert.strictEqual(res.calculated, false);
+  assert.strictEqual(res.kcal, 0);
+});
+
+test('last batch fallback without cooked weight: totals only', () => {
+  const res = lastBatchNutrition({ cooked_g: null, kcal: null, lines: refLines }, staples);
+  assert.strictEqual(r1(res.kcal), 498.3);
+  assert.strictEqual(res.kcal_per_g, null);
+  assert.strictEqual(res.per100, null);
+});
+
+test('last batch with neither stored kcal nor lines, or no last batch: null', () => {
+  assert.strictEqual(lastBatchNutrition({ cooked_g: 800, kcal: null, lines: [] }, staples), null);
+  assert.strictEqual(lastBatchNutrition({ cooked_g: 800, kcal: null }, staples), null);
+  assert.strictEqual(lastBatchNutrition(null, staples), null);
 });
 
 console.log('all ' + n + ' tests passed');
